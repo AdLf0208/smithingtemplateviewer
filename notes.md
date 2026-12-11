@@ -121,7 +121,7 @@ internally consistent at this version.
 | template / base / material / pattern / result ids (`SmithingTrimRecipe` fields via AT) | **tested** | unit: `detail_names_all_five_fields_of_the_selected_entry`, `vanilla_entries_use_the_recipes_tag_slots`; in game: `ctl ui` detail label contains all five parsed ids |
 | category title `smithingviewer.category.name` | **tested** | carried `en_us`/`ja_jp`/`tr_tr` byte counts (201 B); `ctl ui` title label "Smithing Trim Viewer" |
 | selection cycle (JEI/EMI category focus + `ClickHandler`) | **tested** | unit: `next_and_prev_wrap_in_both_directions`; in game: `ctl click` on Next changes the parsed detail label from `bolt` to `coast` and `status selected=2/18` (differential) |
-| armour trim preview (`GuiGraphics` + `buttons.png`) | **tested** (0.1.1 detail pane, 0.1.2 rows) | `ctl ui` detail label carries `preview=<base>-><result>` and `name=<Pattern>`; the rendered frame shows the panel, both arrows and the numbered rows; the texture sprite itself is still not carried (plain widgets instead) — a documented deviation, not a gap |
+| armour trim preview (`GuiGraphics` + `buttons.png`) | **tested** (0.1.1 detail pane, 0.1.2 rows, 0.1.5 icons) | `ctl ui` detail label carries `preview=<base>-><result>` and `name=<Pattern>`; the rendered frame shows the panel, both arrows and the numbered rows; from 0.1.5 the selected entry's concrete item icons draw in a strip inside the panel (template cell occupied, tag cells empty — see §16); the `buttons.png` texture sprite itself is still not carried (plain widgets instead) — a documented deviation, not a gap |
 | full 18-row list + row selector (`ClickHandler`/category list) | **tested** (0.1.2) | unit: `list_pane_numbers_every_one_of_the_eighteen_rows`, `select_moves_to_a_row_and_refuses_one_past_the_end`; in game: `/smithingtemplateviewer list` prints 18 numbered rows, `select 18` moves the parsed label to `name=Wild`, `selected=18/18`; `SELFTEST=1` asserts a 19th row and exits 1 |
 | config (`Config`) | not ported | no mod-writable config surface at this pin; the viewer is stateless |
 | EMI plugin/category/recipe | not ported | redundant with the JEI path — both describe the same category, and neither host exists in Horizon |
@@ -497,3 +497,90 @@ existing scissored panel; no new API surface, no catalogue change.
 template icon's pixels in a strip inside the panel (counted in the icon band, >0) while both
 outside-panel bands stay 0 and `ctl ui` is unchanged; a `SELFTEST=1` leg asserting the icon band
 is empty must end `EXIT:1`.
+
+---
+
+## 16. Slice 0.1.5 — item-preview icons in frame (2026-12-11, pin `11cd443`)
+
+**Gate — PASS (measured before any code; `icons-gate-measure.log`).** The pin's draw surface
+carries arbitrary item icons into a `DrawContext` clip: `DrawContext::item(item: ItemKey,
+at: [f32; 2], size: f32) -> bool` — "Item `item`'s icon … `size` GUI pixels square (16 in a
+slot); false for an unknown item" (`ports/_shared/sdk/11cd443/crates/horizon-mod-vocab/src/host/draw.rs:74-76`),
+the modelled variant `item_model` (`draw.rs:45`), and the id resolution `Host::item_key`
+(`host/items.rs:19-22`). The scissor discipline is the existing `push_clip`/`pop_clip`
+(`draw.rs:205,211`). No `blocked(<symbol>)`.
+
+**Measure (240 GUI px, from the 0.1.4 code + log).** Frame y=8..232, inner-area bottom 222;
+at select 1 bolt the detail paragraph is 5 lines and the status 4 (0.1.4 RAW `ctl ui` bounds
+`[33,70,360,60]` / `[33,134,360,48]`), so rows started at GUI y=188. The 0.1.4 icon attempt drew
+24 px icons at y=218 ending 242 — past the panel bottom — and was skipped. Free row area was
+34 px: too small for that placement, sufficient for a bottom-anchored 16 px strip once the
+paragraphs compact.
+
+**Rule stated before coding (pure `runtime`, TDD red first — 3 new tests failed against stubs,
+18 passed, exit 101, `icons-test-red.log`).**
+- *Strip:* `icon_layout(inner_x, rows_y, area_bottom, row_height, max_rows, has_entry)` anchors
+  a 16 px strip at `area_bottom − 16`, cells at a 20 px pitch (`icon_cell`), template/base/
+  material/result in order; rows fit above it (4 px gap kept), so the strip rect is fixed
+  regardless of how many lines the paragraphs wrapped to. No entry, or no room above the rows,
+  means no strip and rows reclaim the area.
+- *Compact paragraphs:* `LINE_HEIGHT` 12 → 10 px in the glue (vanilla font lines are 9), which
+  at 240 px puts rows at y=170 and still leaves two visible rows above the strip (y=206..222) —
+  the row window behaviour of 0.1.4 is preserved (`select 18` still shows 17/18 + green 18/18).
+
+**Glue.** `screen_render_post` asks `runtime::icon_layout` for the strip and the visible-row
+count, draws rows as before inside the frame clip, then draws each resolvable id with
+`draw.item(key, cell, ICON_SIZE)` (16). Vanilla loaded entries label base/material/result as
+tags (`#minecraft:trimmable_armor`, `#minecraft:trim_materials`), which do not parse as item
+identifiers, so only the template cell draws for them; concrete base/material ids (mod-added
+recipes) draw in their cells. No probe/debug drawing ships (grep of `src/` clean; the strip
+parser lives in `tools/e2e.sh`, the harness).
+
+**TDD/gates.** Green: **21 passed** (was 18), clippy `-D warnings` exit 0 (one collapsible-if
+found and fixed), `cargo fmt --check` exit 0 — all cargo through `build-slot.sh`, forwarded,
+`BUILD_LOCAL` unset, no scoped local step. Package `smithingtemplateviewer.hmod` **0.1.5,
+24,516 B**, SHA-256 `55f775e7cf3440c14bc7545dcf057cebab14c49f90f90879eaa67acd815b1fbe`, 10
+entries, built twice `cmp`-identical with `rm -f Cargo.lock` first (no packed lock); `check`
+and `fits --build 11cd443…` exit 0; `verify-sdk-package.py` 1/1.
+
+**In game** (launcher-built, `Compiling smithingtemplateviewer (1 of 1)`, `--offscreen`):
+default leg **PASS + EXIT:0** — `recipes=18`, detail `…name=Bolt decal=unknown`, next/Previous,
+`list`, `select 18`, Escape; `ctl ui` labels unchanged (detail rect now `[33,70,360,50]`, status
+`[33,124,360,40]` at the compact pitch). Strip derivation (stated in the harness before play):
+template cell GUI `[33,206,16,16]` → PNG (1280×720, scale 3) x[99,147) y[618,666); a strip pixel
+is any decoded pixel ≠ the panel fill `(18,20,24)` — **`STRIP_TEMPLATE=1476
+STRIP_OTHER_CELLS=0`** on the select-1 frame. Bands on the select-18 frame: **`RIGHT_TEXT=0
+LEFT_TEXT=0`**. `SELFTEST=1` asserts the bolt strip is empty and ends **FAIL + EXIT:1**
+(`FAIL: SELFTEST: the bolt icon strip is occupied…`). Both screenshots opened with `read` agree
+with the parse: at select 1 the bolt template icon (copper plate, blue bolt) sits inside the
+panel's bottom-left with green `1/18` and `2/18` rows above it; at select 18 the wild template
+icon shows with rows 17/18 and green 18/18; paragraph text is compact but not overlapping.
+Gates: `check-e2e-logs.py smithingtemplateviewer --strict` → `logs=12 ok=12`, exit 0;
+`check-slice.py smithingtemplateviewer --strict` → exit 0 (slice report).
+
+Changelog 0.1.5: draw the selected entry's item icons in a bottom-anchored strip inside the
+panel at 240 GUI px (16 px cells, template/base/material/result; tag slots stay empty), compact
+paragraph pitch so two rows still fit, catalogue behaviour unchanged (`recipes=18`,
+`decal=unknown`).
+
+## 17. Next slice
+
+**Family:** representative icons for the tag slots — resolve the loaded recipe's base/material
+(`#minecraft:trimmable_armor`, `#minecraft:trim_materials`) ingredients to a representative
+concrete member each and draw those in strip cells 1–3, so the strip previews all four slots
+instead of only the template.
+
+**Exact gap line:** §16 "only the template cell draws for them; concrete base/material ids …
+draw in their cells" — vanilla entries' cells 1–3 are empty by measurement
+(`STRIP_OTHER_CELLS=0`).
+
+**Why it fits the tier:** still `client-ui`/`client` — same `DrawContext::item` surface and
+strip; the load step already keeps each `Ingredient` (`order`/`items`) beside its label, so the
+representative is read from loaded data, not invented. The representative choice must be stated
+as a deviation (a tag has no single icon).
+
+**In-game assertion (concrete):** at `select 1` (bolt) the parsed select-1 screenshot shows
+non-panel pixels in strip cells 1–3 as well as cell 0 (`STRIP_OTHER_CELLS>0`, stated threshold
+per cell) while both outside bands stay 0 and `ctl ui` labels are unchanged; a `SELFTEST=1` leg
+asserting cells 1–3 empty must end `EXIT:1`. Carried sub-gap unchanged:
+`blocked(trim-pattern-registry-value)` (`decal=unknown`).

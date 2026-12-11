@@ -79,7 +79,10 @@ const INNER_WIDTH: f32 = PANEL_WIDTH - 2.0 * PANEL_PAD;
 const PANEL_TOP: f32 = 8.0;
 const PANEL_BOTTOM_MARGIN: f32 = 8.0;
 const TITLE_HEIGHT: f32 = 18.0;
-const LINE_HEIGHT: f32 = 12.0;
+/// Paragraph line pitch: 10 px (vanilla's font lines are 9) so the wrapped
+/// detail/status paragraphs leave room for rows plus the icon strip at the
+/// 240 GUI px height (measured in the icons slice gate).
+const LINE_HEIGHT: f32 = 10.0;
 const ROW_HEIGHT: f32 = 13.0;
 const MAX_VISIBLE_ROWS: usize = 6;
 const BUTTON_WIDTH: f32 = 104.0;
@@ -463,8 +466,18 @@ impl Hooks for Mod {
         cursor += detail_lines.len() as f32 * LINE_HEIGHT + 4.0;
         cursor += status_lines.len() as f32 * LINE_HEIGHT + 6.0;
         let rows_bottom = frame[1] + frame[3] - PANEL_PAD;
-        let visible =
-            (((rows_bottom - cursor) / ROW_HEIGHT).floor().max(0.0) as usize).min(MAX_VISIBLE_ROWS);
+        // The icon strip reserves its band at the inner-area bottom; rows
+        // fit above it (pure rule in `runtime::icon_layout`).
+        let layout = runtime::icon_layout(
+            inner_x,
+            cursor,
+            rows_bottom,
+            ROW_HEIGHT,
+            MAX_VISIBLE_ROWS,
+            has_any,
+        );
+        let visible = layout.visible_rows;
+        let icon_strip = layout.strip;
         let (row_start, _row_end, rows) = {
             let state = self.state();
             let (start, end) = state.viewer.row_window(visible);
@@ -604,19 +617,23 @@ impl Hooks for Mod {
                 false,
             );
         }
-        if let Some(entry) = selected.as_ref() {
-            let icon_y = y + rows.len() as f32 * ROW_HEIGHT + 4.0;
-            if icon_y + 24.0 <= rows_bottom {
-                for (index, id) in [&entry.template, &entry.base, &entry.material, &entry.result]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if let Some(key) = Identifier::parse(id)
+        if let (Some(entry), Some(strip)) = (selected.as_ref(), icon_strip) {
+            // Inside the frame clip pushed above: `DrawContext::item` draws
+            // an item's icon at 16 GUI px in a slot (`host/draw.rs:74-76`),
+            // resolved by `Host::item_key` (`host/items.rs:22`). Tag slots
+            // (`#minecraft:...`) do not parse as identifiers and are skipped;
+            // concrete ids (the template, and mod-added base/material ids)
+            // draw in template/base/material/result order.
+            for (index, id) in [&entry.template, &entry.base, &entry.material, &entry.result]
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(cell) = runtime::icon_cell(strip, index)
+                    && let Some(key) = Identifier::parse(id)
                         .ok()
                         .and_then(|identifier| host.item_key(&identifier))
-                    {
-                        draw.item(key, [inner_x + index as f32 * 30.0, icon_y], 24.0);
-                    }
+                {
+                    draw.item(key, [cell[0], cell[1]], runtime::ICON_SIZE);
                 }
             }
         }

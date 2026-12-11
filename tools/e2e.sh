@@ -68,7 +68,7 @@ cleanup() {
     local status=$?
     ctl quit >/dev/null 2>&1 || true
     sleep 1
-    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.4-game.log" 2>/dev/null || true
+    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.5-game.log" 2>/dev/null || true
     rm -rf "$SCRATCH"
     echo "EXIT:$status"
 }
@@ -143,6 +143,89 @@ ctl click "$prev_id" >/dev/null; ctl wait 3 >/dev/null
 detail_back=$(ui_labels | grep -m1 '^template=' || true)
 [ "$detail_back" = "$detail_before" ] || fail "Previous did not restore the parsed detail label: $detail_back"
 
+# --- slice 0.1.5: item-preview icon strip at select 1 (bolt) ----------------
+# Strip derivation (stated before playing): panel GUI x=23..403, y=8..232;
+# inner area bottom = 222. The pure layout rule (runtime::icon_layout)
+# bottom-anchors the strip at GUI y=222-16=206, x=inner_x=33, cells 16 px at
+# a 20 px pitch (template/base/material/result). bolt is select 1; its
+# template id is a concrete item, so cell 0 ([33,206,16,16]) must carry the
+# bolt template icon; base/material/result are `#minecraft:` tags, which do
+# not parse as item ids, so cells 1-3 stay panel colour. A strip pixel is
+# any decoded pixel != the opaque panel fill (18,20,24).
+say "select-1 screenshot: bolt template icon in the inside-panel strip"
+SHOT1=$EV/e2e-0.1.5-select1.png
+mkdir -p "$(dirname "$SHOT1")"
+ctl wait 240 >/dev/null
+ctl screenshot "$SHOT1" >/dev/null || fail "ctl screenshot did not write the select-1 frame"
+[ -s "$SHOT1" ] || fail "the select-1 screenshot file is empty"
+echo "  screenshot(select 1): $SHOT1 ($(stat -c%s "$SHOT1") bytes)"
+strip_counts=$(python3 - "$SHOT1" <<'PYEOF'
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+pos = 8
+idat = b""
+w = h = depth = ctype = None
+while pos < len(data):
+    ln, kind = struct.unpack(">I4s", data[pos:pos+8])
+    chunk = data[pos+8:pos+8+ln]
+    if kind == b"IHDR":
+        w, h, depth, ctype = struct.unpack(">IIBB", chunk[:10])
+    elif kind == b"IDAT":
+        idat += chunk
+    elif kind == b"IEND":
+        break
+    pos += 12 + ln
+assert depth == 8 and ctype in (2, 6), f"unsupported PNG depth={depth} type={ctype}"
+bpp = 4 if ctype == 6 else 3
+raw = zlib.decompress(idat)
+stride = w * bpp
+rows = []
+prev = bytearray(stride)
+off = 0
+for _y in range(h):
+    f = raw[off]; off += 1
+    line = bytearray(raw[off:off+stride]); off += stride
+    if f == 1:
+        for i in range(bpp, stride): line[i] = (line[i] + line[i-bpp]) & 0xFF
+    elif f == 2:
+        for i in range(stride): line[i] = (line[i] + prev[i]) & 0xFF
+    elif f == 3:
+        for i in range(stride):
+            a = line[i-bpp] if i >= bpp else 0
+            line[i] = (line[i] + ((a + prev[i]) >> 1)) & 0xFF
+    elif f == 4:
+        for i in range(stride):
+            a = line[i-bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i-bpp] if i >= bpp else 0
+            p = a + b - c
+            pa, pb, pc = abs(p-a), abs(p-b), abs(p-c)
+            pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+            line[i] = (line[i] + pr) & 0xFF
+    rows.append(bytes(line))
+    prev = line
+def px(x, y):
+    o = x * bpp
+    return rows[y][o], rows[y][o+1], rows[y][o+2]
+sx, sy = w / 427.0, h / 240.0
+def cell_count(gx, gy, gs):
+    x0, x1 = int(gx * sx), int((gx + gs) * sx)
+    y0, y1 = int(gy * sy), int((gy + gs) * sy)
+    return sum(1 for y in range(y0, y1) for x in range(x0, x1) if px(x, y) != (18, 20, 24))
+template = cell_count(33, 206, 16)
+others = sum(cell_count(33 + i * 20, 206, 16) for i in (1, 2, 3))
+print(f"png={w}x{h} STRIP_TEMPLATE={template} STRIP_OTHER_CELLS={others}")
+PYEOF
+) || fail "the PNG strip parse failed: $strip_counts"
+echo "  strip: $strip_counts"
+template_count=$(echo "$strip_counts" | sed -n 's/.*STRIP_TEMPLATE=\([0-9]*\).*/\1/p')
+other_count=$(echo "$strip_counts" | sed -n 's/.*STRIP_OTHER_CELLS=\([0-9]*\).*/\1/p')
+[ -n "$template_count" ] && [ -n "$other_count" ] || fail "strip counts missing: $strip_counts"
+[ "$template_count" -ge 20 ] || fail "bolt template icon pixels missing from the strip cell (STRIP_TEMPLATE=$template_count)"
+[ "$other_count" = 0 ] || fail "tag cells are not empty in the icon strip (STRIP_OTHER_CELLS=$other_count)"
+echo "  bolt icon present in strip cell 0: STRIP_TEMPLATE=$template_count STRIP_OTHER_CELLS=$other_count"
+
 # --- slice 0.1.2: the full 18-row list pane and the row selector -------------
 say "list prints the full numbered pane and select 18 reaches the wild row"
 list_reply=$(chat list); echo "list: ${list_reply:0:160}..."
@@ -163,8 +246,8 @@ has "$row18" "name=Wild" || fail "the wild pattern name is missing: $row18"
 has "$row18" "decal=unknown" || fail "the wild registry-reference pattern must report decal=unknown: $row18"
 echo "  row18: $row18"
 
-say "ctl screenshot of the mod-owned viewer (layout slice 0.1.4)"
-SHOT=${SHOT:-$EV/e2e-0.1.4-viewer.png}
+say "ctl screenshot of the mod-owned viewer (layout slice 0.1.4, icons 0.1.5)"
+SHOT=${SHOT:-$EV/e2e-0.1.5-viewer.png}
 mkdir -p "$(dirname "$SHOT")"
 # Hide the HUD (chat history and the tutorial overlay) so the band assertion
 # below measures the panel's own drawing, not HUD text outside the panel.
@@ -249,6 +332,9 @@ left_text=$(echo "$band_counts" | sed -n 's/.*LEFT_TEXT=\([0-9]*\).*/\1/p')
 [ -n "$right_text" ] && [ -n "$left_text" ] || fail "band counts missing: $band_counts"
 
 if [ "$SELFTEST" = 1 ]; then
+    say "SELFTEST: assert the bolt icon strip IS empty — this must fail"
+    [ "$template_count" -eq 0 ] \
+        || fail "SELFTEST: the bolt icon strip is occupied, so the strip assertion can fail (STRIP_TEMPLATE=$template_count)"
     say "SELFTEST: assert the band right of the panel IS occupied — this must fail"
     [ "$right_text" -gt 0 ] \
         || fail "SELFTEST: the right-edge band is empty, so the band assertion can fail (occupied was 0.1.3 behaviour)"
@@ -269,4 +355,4 @@ say "Escape closes the mod screen"
 ctl key esc tap >/dev/null; ctl wait 2 >/dev/null
 [ "$(screen_now)" = playing ] || fail "Escape did not close the mod screen (screen=$(screen_now))"
 
-echo "PASS: the smithingtemplateviewer package loads the vanilla smithing_trim catalogue at runtime into a mod-owned screen, parses every template/base/material/pattern/result id and the expanded detail pane (pattern name, decal flag or unknown, base -> result preview) through ctl ui, moves the parsed label from bolt to coast with /smithingtemplateviewer next and a parsed chat status, restores it on Previous, and closes on Escape"
+echo "PASS: the smithingtemplateviewer package loads the vanilla smithing_trim catalogue at runtime into a mod-owned screen, parses every template/base/material/pattern/result id and the expanded detail pane (pattern name, decal flag or unknown, base -> result preview) through ctl ui, moves the parsed label from bolt to coast with /smithingtemplateviewer next and a parsed chat status, restores it on Previous, draws the bolt template icon in the inside-panel strip at select 1 with both outside bands still 0, and closes on Escape"

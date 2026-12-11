@@ -1,5 +1,39 @@
 # Validation
 
+## 0.1.5 — item-preview icons in frame (2026-12-11)
+
+Validated on Linux against Horizon `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + horizon-mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, game 26.3, `api = "0.2"`. Every cargo step ran through
+`ports/tools/build-slot.sh` (forwarded; `BUILD_LOCAL` unset — scoped local steps: none); the game
+was built by `ports/tools/launcher-game.sh run smithingtemplateviewer --rebuild` (which leases its
+e2e leg through `build-slot.sh` internally).
+
+| Check | Command | Result |
+|---|---|---|
+| Icon-surface gate + measure | grep pin `host/draw.rs`/`host/items.rs`; measure 240 px frame from lib constants + 0.1.4 log | `DrawContext::item(ItemKey,[f32;2],f32)` (`draw.rs:76`), `item_model` (`draw.rs:45`), `Host::item_key` (`items.rs:22`) — PASS; existing 24 px icons ended at GUI y=242 (panel bottom 232), skipped — `icons-gate-measure.log` |
+| Unit tests, red | `cargo test --offline` with icon-layout tests against stubs | `FAILED. 18 passed; 3 failed`, exit 101 (`icons-test-red.log`) |
+| Unit tests | `cargo test --offline` | **21 passed** (was 18), 0 failed, exit 0 |
+| Lints | `cargo clippy --offline --all-targets -- -D warnings` | exit 0, 0 warnings (one collapsible-if found and fixed) |
+| Formatting | `cargo fmt --check` | exit 0 |
+| Package | `rm -f Cargo.lock && cargo horizon-mod build` twice | exit 0 both, `cmp`-identical, **24,516 B**, SHA-256 `55f775e7cf3440c14bc7545dcf057cebab14c49f90f90879eaa67acd815b1fbe`, 10 entries, no packed `Cargo.lock` |
+| Registry check | `cargo horizon-mod check` (`HORIZON_SDK_BASE` set) | `smithingtemplateviewer 0.1.5 (native-mod, format native-1/11cd4438…/e59da909…, for 26.3)`, exit 0 |
+| Pinned build | `cargo horizon-mod fits … --build 11cd4438…` | `11cd443  made for`, exit 0 |
+| SDK gate | `verify-sdk-package.py smithingtemplateviewer` | 1/1 |
+| In game, default | `launcher-game.sh run smithingtemplateviewer --rebuild` (`Compiling smithingtemplateviewer (1 of 1)`, `--offscreen`) | `recipes=18`, detail `name=Bolt decal=unknown`, next/Previous, `list`, `select 18`, Escape; **PASS + EXIT:0** |
+| Icon strip assertion | stdlib PNG parse in `tools/e2e.sh` on the select-1 frame: non-panel pixels in strip cell 0, GUI [33,206,16,16] (PNG scale 3: x[99,147) y[618,666)), panel fill `(18,20,24)` | `STRIP_TEMPLATE=1476 STRIP_OTHER_CELLS=0` (template cell occupied; base/material/result tag cells empty) |
+| Band assertion | same harness, 2 px bands at GUI x=[403,405) and [21,23), y=[33,232), on the select-18 frame | `RIGHT_TEXT=0 LEFT_TEXT=0` |
+| In game, counterfactual | `SELFTEST=1 … launcher-game.sh run smithingtemplateviewer` | asserts the bolt strip is empty → `FAIL: SELFTEST: the bolt icon strip is occupied…` + **EXIT:1** |
+| Screenshots | `ctl screenshot` (select 1 + select 18) opened with `read` | select 1: bolt template icon bottom-left inside the panel, rows `1/18` green + `2/18` above it; select 18: wild template icon, rows `17/18`/`18/18` — both agree with the parsed strip/band counts and `ctl ui` |
+| Log gate | `check-e2e-logs.py smithingtemplateviewer --strict` | `logs=12 ok=12 missing-exit=0 bad-exit=0`, exit 0 |
+| Slice gate | `check-slice.py smithingtemplateviewer --strict` | exit 0 (see slice report) |
+
+Evidence: `ports/_shared/evidence/smithingtemplateviewer/icons-*.log`, `e2e-0.1.5.log`,
+`e2e-selftest-0.1.5.log`, and
+`ports/_shared/evidence/smithingtemplateviewer-e2e/e2e-0.1.5-select1.png` /
+`e2e-0.1.5-viewer.png`.
+
+---
+
 ## 0.1.4 — panel layout: wrap/clip + scroll offset (2026-12-11)
 
 Validated on Linux against Horizon `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + horizon-mixins

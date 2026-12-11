@@ -146,6 +146,77 @@ pub const fn scroll_offset(selected: usize, total: usize, visible: usize) -> usi
     if start > last { last } else { start }
 }
 
+/// Icon preview strip: 16 GUI px cells (`DrawContext::item` draws 16 in a
+/// slot) at a 20 px pitch, bottom-anchored inside the panel's inner area.
+pub const ICON_SIZE: f32 = 16.0;
+/// Horizontal pitch between icon cells in the strip.
+pub const ICON_PITCH: f32 = 20.0;
+/// Vertical gap kept between the last visible row and the icon strip.
+pub const ICON_GAP: f32 = 4.0;
+/// How many ids the strip previews: template, base, material, result.
+pub const ICON_COUNT: usize = 4;
+
+/// The icon strip layout for one frame: the strip rect (`[x, y, w, h]` in GUI
+/// pixels) when there is room for it below `rows_y`, and how many rows fit
+/// above it inside `area_bottom`. The strip is anchored to `area_bottom`
+/// (the panel bottom minus its pad), so its rect is known before any text is
+/// measured; rows give way to it, never the reverse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IconLayout {
+    pub strip: Option<[f32; 4]>,
+    pub visible_rows: usize,
+}
+
+/// Computes [`IconLayout`] for a frame whose rows start at `rows_y` and whose
+/// inner area ends at `area_bottom`. With no selected entry there is no
+/// strip and rows use the whole area; when the strip would start above
+/// `rows_y` there is no room for it and rows use the whole area minus the
+/// usual height (clamped at zero).
+#[must_use]
+pub fn icon_layout(
+    inner_x: f32,
+    rows_y: f32,
+    area_bottom: f32,
+    row_height: f32,
+    max_rows: usize,
+    has_entry: bool,
+) -> IconLayout {
+    let width = (ICON_COUNT - 1) as f32 * ICON_PITCH + ICON_SIZE;
+    let strip_y = area_bottom - ICON_SIZE;
+    let strip = if has_entry && strip_y >= rows_y && row_height > 0.0 {
+        Some([inner_x, strip_y, width, ICON_SIZE])
+    } else {
+        None
+    };
+    let rows_limit = match strip {
+        Some(rect) => rect[1] - ICON_GAP,
+        None => area_bottom,
+    };
+    let visible_rows = if row_height > 0.0 && rows_limit > rows_y {
+        (((rows_limit - rows_y) / row_height).floor() as usize).min(max_rows)
+    } else {
+        0
+    };
+    IconLayout {
+        strip,
+        visible_rows,
+    }
+}
+
+/// The rect of icon cell `index` inside `strip`, or `None` past the last cell.
+#[must_use]
+pub const fn icon_cell(strip: [f32; 4], index: usize) -> Option<[f32; 4]> {
+    if index >= ICON_COUNT {
+        return None;
+    }
+    Some([
+        strip[0] + index as f32 * ICON_PITCH,
+        strip[1],
+        ICON_SIZE,
+        ICON_SIZE,
+    ])
+}
+
 /// One smithing trim recipe reduced to the five ids the viewer displays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrimEntry {
@@ -779,6 +850,61 @@ mod tests {
         assert_eq!(scroll_offset(3, 18, 0), 0, "no visible rows: no scroll");
         assert_eq!(scroll_offset(0, 0, 5), 0, "empty catalogue: no scroll");
         assert_eq!(scroll_offset(7, 18, 1), 7, "one visible row follows along");
+    }
+
+    /// Icons slice: at 240 GUI px (panel [23,8,380,224], inner area bottom
+    /// 222, rows starting at 170 after compact paragraphs) the strip is
+    /// bottom-anchored at y=206, 16 px tall, its cells stepping 20 px from
+    /// the inner x — and two rows still fit above it.
+    #[test]
+    fn icon_strip_is_bottom_anchored_inside_the_panel_at_240px() {
+        let layout = icon_layout(33.0, 170.0, 222.0, 13.0, 6, true);
+        let strip = layout.strip.expect("the strip fits at 240 px");
+        assert_eq!(strip, [33.0, 206.0, 76.0, 16.0]);
+        assert_eq!(layout.visible_rows, 2, "two rows fit above the strip");
+        // Cells: template first, then base, material, result at a 20 px pitch.
+        assert_eq!(icon_cell(strip, 0), Some([33.0, 206.0, 16.0, 16.0]));
+        assert_eq!(icon_cell(strip, 1), Some([53.0, 206.0, 16.0, 16.0]));
+        assert_eq!(icon_cell(strip, 2), Some([73.0, 206.0, 16.0, 16.0]));
+        assert_eq!(icon_cell(strip, 3), Some([93.0, 206.0, 16.0, 16.0]));
+        assert_eq!(icon_cell(strip, 4), None, "no fifth preview cell");
+    }
+
+    /// Icons slice: the strip never enters either outside band. The panel is
+    /// x=23..403 and the asserted bands are x=[21,23) and [403,405); the
+    /// strip lives at the inner x (33) with its right edge at 109, far from
+    /// both, and its bottom is the inner-area bottom inside the panel.
+    #[test]
+    fn icon_strip_keeps_both_outside_bands_empty() {
+        let strip = icon_layout(33.0, 170.0, 222.0, 13.0, 6, true)
+            .strip
+            .expect("strip");
+        assert!(strip[0] >= 33.0, "strip starts at the inner x: {strip:?}");
+        assert!(
+            strip[0] + strip[2] <= 403.0 - 10.0,
+            "strip right edge is inside the panel pad: {strip:?}"
+        );
+        assert!(
+            strip[1] + strip[3] <= 222.0,
+            "strip bottom is the inner-area bottom: {strip:?}"
+        );
+        // Disjoint from both outside bands by construction of the rect.
+        assert!(strip[0] >= 23.0 && strip[0] + strip[2] <= 403.0);
+    }
+
+    /// Icons slice: no entry means no strip and rows reclaim the full area;
+    /// a frame too short for the strip above the rows drops the strip.
+    #[test]
+    fn icon_layout_without_entry_or_room_gives_rows_the_area() {
+        let none = icon_layout(33.0, 170.0, 222.0, 13.0, 6, false);
+        assert_eq!(none.strip, None);
+        assert_eq!(none.visible_rows, 4, "(222-170)/13 rows with no strip");
+        let short = icon_layout(33.0, 210.0, 222.0, 13.0, 6, true);
+        assert_eq!(short.strip, None, "strip at 206 would cover the rows");
+        assert_eq!(short.visible_rows, 0);
+        let tall = icon_layout(33.0, 170.0, 400.0, 13.0, 6, true);
+        assert_eq!(tall.strip, Some([33.0, 384.0, 76.0, 16.0]));
+        assert_eq!(tall.visible_rows, 6, "row count caps at the maximum");
     }
 
     /// Layout slice: the row window follows a selection to the last row.
