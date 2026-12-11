@@ -13,30 +13,61 @@ use std::sync::{Mutex, MutexGuard};
 
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
 use mod_api::{
-    self, ClientHost, CommandEvent, Flow, Hooks, Identifier, RecipeTrimPattern, ScreenClosingEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenRenderPostEvent, Tag, Text,
+    self, ClientHost, CommandEvent, Flow, Hooks, Identifier, Ingredient, RecipeRule,
+    RecipeTrimPattern, ScreenClosingEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent,
+    Tag, Text,
 };
 use runtime::{MOD_ID, Viewer};
 
-/// Build the pin's inline trim-pattern handle from a carried vanilla pattern,
-/// then read its asset id and decal flag back. Each carried description is a
-/// pure `{"translate":"..."}` component, so its stored `Tag` form is exactly a
-/// compound with that one key — built here without a host round-trip (which
-/// also keeps the handle available on both pinned builds).
-fn inline_view(carried: &runtime::PatternDetail<'_>) -> Option<(String, bool)> {
-    let key = runtime::translated_key(carried.description)?;
-    let description = Tag::compound([("translate", Tag::String(key.into()))]);
-    let handle = RecipeTrimPattern::Inline {
-        asset_id: carried.asset_id.to_owned(),
-        description,
-        decal: carried.decal,
-    };
-    match handle {
+/// The recipe-file kind `recipes_of_type` answers smithing recipes under:
+/// both smithing serializers (`minecraft:smithing_transform` and
+/// `minecraft:smithing_trim`) report kind `minecraft:smithing`, and the
+/// typed `RecipeRule::SmithingTrim` separates the trims.
+const SMITHING_KIND: &str = "minecraft:smithing";
+
+/// A slot's label as the loaded recipe file writes it — an item id or a
+/// `#tag` — falling back to the parsed ingredient's display order. The file
+/// form is what the data pack wrote, so a tag slot stays a tag.
+fn slot_label(file: &mod_api::serde_json::Value, key: &str, ingredient: &Ingredient) -> String {
+    if let Some(label) = file.get(key).and_then(mod_api::serde_json::Value::as_str) {
+        return label.to_owned();
+    }
+    if let Some(first) = ingredient.order.first() {
+        return first.clone();
+    }
+    ingredient.items.iter().min().cloned().unwrap_or_default()
+}
+
+/// An inline pattern's description component in the JSON data form the pure
+/// runtime reads: a `{"translate":"..."}` compound keeps its key; a plain
+/// string keeps its text.
+fn description_json(description: &Tag) -> String {
+    match description {
+        Tag::Compound(_) => match description.get("translate") {
+            Some(Tag::String(key)) => format!("{{\"translate\":\"{}\"}}", key.to_string_lossy()),
+            _ => String::new(),
+        },
+        Tag::String(text) => text.to_string_lossy(),
+        _ => String::new(),
+    }
+}
+
+/// A loaded recipe's trim pattern as a pure record: an inline definition
+/// carries its asset id, description and decal from the recipe; a registry
+/// reference carries only its id (the pin exposes no trim-pattern registry
+/// value read — see notes §13).
+fn loaded_pattern(pattern: &RecipeTrimPattern) -> runtime::LoadedPattern {
+    match pattern {
+        RecipeTrimPattern::Reference(id) => runtime::LoadedPattern::reference(id.clone()),
         RecipeTrimPattern::Inline {
-            asset_id, decal, ..
-        } => Some((asset_id, decal)),
-        _ => None,
+            asset_id,
+            description,
+            decal,
+        } => {
+            runtime::LoadedPattern::inline(asset_id.clone(), description_json(description), *decal)
+        }
+        _ => runtime::LoadedPattern::reference(String::new()),
     }
 }
 
@@ -106,12 +137,32 @@ impl Mod {
         line
     }
 
-    /// Load the artefact's family: the vanilla smithing trim catalogue. The
-    /// pin's `recipes_of_type` exposes only custom recipe types (the game's own
-    /// recipes live in a separate table a mod cannot read), so the 18 vanilla
-    /// recipes are carried by [`runtime::vanilla_entries`] instead.
-    fn load(&self) {
-        self.state().viewer = Viewer::new(runtime::vanilla_entries());
+    /// Load the artefact's family from the player's loaded game data: every
+    /// `RecipeRule::SmithingTrim` recipe in force, read through
+    /// `recipes_of_type("minecraft:smithing")`. Slot labels come from the
+    /// recipe files as loaded; nothing about the catalogue is embedded.
+    fn load(&self, host: &dyn ClientHost) {
+        let mut records = Vec::new();
+        for recipe in host.recipes_of_type(SMITHING_KIND).iter() {
+            let Some(RecipeRule::SmithingTrim {
+                template,
+                base,
+                addition,
+                pattern,
+            }) = &recipe.rule
+            else {
+                continue;
+            };
+            let detail = loaded_pattern(pattern);
+            records.push(runtime::LoadedTrim::new(
+                slot_label(&recipe.json, "template", template),
+                slot_label(&recipe.json, "base", base),
+                slot_label(&recipe.json, "addition", addition),
+                detail.asset_id.clone(),
+                detail,
+            ));
+        }
+        self.state().viewer = Viewer::from_loaded(records);
     }
 
     /// Open the mod-owned viewer over the world.
@@ -120,7 +171,7 @@ impl Mod {
             Self::say(host, format!("{MOD_ID}: cannot open the viewer here"));
             return;
         }
-        self.load();
+        self.load(host);
         let mut widgets = Widgets::new();
         let title =
             widgets.add_button(Button::new([0.0; 4], Text::literal("Smithing Trim Viewer")));
@@ -141,31 +192,18 @@ impl Mod {
     }
 
     /// The expanded detail-pane label for the current selection: the plain ids
-    /// plus the inline pattern's name, decal flag and base -> result preview.
-    /// Built through the pin's `RecipeTrimPattern::Inline` handle; a pattern
-    /// that cannot be resolved falls back to the plain parsed ids.
+    /// plus the loaded pattern's name, decal flag and base -> result preview.
+    /// A row without a loaded pattern detail falls back to the plain ids.
     fn pane(&self) -> String {
-        let (fallback, entry) = {
-            let state = self.state();
-            (state.viewer.detail(), state.viewer.selected().cloned())
-        };
-        let Some(entry) = entry else {
+        let state = self.state();
+        let fallback = state.viewer.detail();
+        let (Some(entry), Some(detail)) = (
+            state.viewer.selected().cloned(),
+            state.viewer.pattern_detail().cloned(),
+        ) else {
             return fallback;
         };
-        let Some(carried) = runtime::pattern_detail(&entry.pattern) else {
-            return fallback;
-        };
-        let Some((asset_id, decal)) = inline_view(carried) else {
-            return fallback;
-        };
-        runtime::detail_pane(
-            &entry,
-            &runtime::PatternDetail {
-                asset_id: &asset_id,
-                description: carried.description,
-                decal,
-            },
-        )
+        runtime::detail_pane_loaded(&entry, &detail)
     }
 
     /// Rewrite the widget labels from the current selection so `ctl ui` reads
@@ -269,7 +307,7 @@ impl Hooks for Mod {
                 Self::say(host, self.status());
             }
             "reload" => {
-                self.load();
+                self.load(host);
                 self.rewrite_widgets();
                 Self::say(host, self.status());
             }

@@ -11,222 +11,6 @@
 /// The mod's identity, also its resource namespace and command name.
 pub const MOD_ID: &str = "smithingtemplateviewer";
 
-/// The base and material slots of a vanilla `minecraft:smithing_trim` recipe
-/// are tags, not single items — this is exactly what the 26.3 recipe files say.
-const TRIMMABLE_ARMOUR: &str = "#minecraft:trimmable_armor";
-const TRIM_MATERIALS: &str = "#minecraft:trim_materials";
-
-/// The 18 vanilla smithing trim recipes, as `(template, pattern)`, read from
-/// `data/minecraft/recipe/*_smithing_trim.json` of the pinned 26.3 resources.
-/// The artefact obtains these dynamically through JEI/EMI; the pin's mod API
-/// exposes only *custom* recipe types through `recipes_of_type`, so the same
-/// vanilla data is carried here instead (see notes.md §4).
-pub const VANILLA_TRIMS: &[(&str, &str)] = &[
-    (
-        "minecraft:bolt_armor_trim_smithing_template",
-        "minecraft:bolt",
-    ),
-    (
-        "minecraft:coast_armor_trim_smithing_template",
-        "minecraft:coast",
-    ),
-    (
-        "minecraft:dune_armor_trim_smithing_template",
-        "minecraft:dune",
-    ),
-    (
-        "minecraft:eye_armor_trim_smithing_template",
-        "minecraft:eye",
-    ),
-    (
-        "minecraft:flow_armor_trim_smithing_template",
-        "minecraft:flow",
-    ),
-    (
-        "minecraft:host_armor_trim_smithing_template",
-        "minecraft:host",
-    ),
-    (
-        "minecraft:raiser_armor_trim_smithing_template",
-        "minecraft:raiser",
-    ),
-    (
-        "minecraft:rib_armor_trim_smithing_template",
-        "minecraft:rib",
-    ),
-    (
-        "minecraft:sentry_armor_trim_smithing_template",
-        "minecraft:sentry",
-    ),
-    (
-        "minecraft:shaper_armor_trim_smithing_template",
-        "minecraft:shaper",
-    ),
-    (
-        "minecraft:silence_armor_trim_smithing_template",
-        "minecraft:silence",
-    ),
-    (
-        "minecraft:snout_armor_trim_smithing_template",
-        "minecraft:snout",
-    ),
-    (
-        "minecraft:spire_armor_trim_smithing_template",
-        "minecraft:spire",
-    ),
-    (
-        "minecraft:tide_armor_trim_smithing_template",
-        "minecraft:tide",
-    ),
-    (
-        "minecraft:vex_armor_trim_smithing_template",
-        "minecraft:vex",
-    ),
-    (
-        "minecraft:ward_armor_trim_smithing_template",
-        "minecraft:ward",
-    ),
-    (
-        "minecraft:wayfinder_armor_trim_smithing_template",
-        "minecraft:wayfinder",
-    ),
-    (
-        "minecraft:wild_armor_trim_smithing_template",
-        "minecraft:wild",
-    ),
-];
-
-/// Turn the carried vanilla catalogue into the records the viewer draws.
-/// A trim's result is the base armour with a trim component, so its item id
-/// is the base tag, exactly as the recipe declares it.
-pub fn vanilla_entries() -> Vec<TrimEntry> {
-    VANILLA_TRIMS
-        .iter()
-        .map(|(template, pattern)| {
-            TrimEntry::new(
-                *template,
-                TRIMMABLE_ARMOUR,
-                TRIM_MATERIALS,
-                *pattern,
-                TRIMMABLE_ARMOUR,
-            )
-        })
-        .collect()
-}
-
-/// The three fields of the pin's `RecipeTrimPattern::Inline { asset_id,
-/// description, decal }`, reduced to pure data so the detail-pane rule can be
-/// tested without the game. `description` is the text component in its JSON
-/// data form, exactly as the pinned 26.3 resources declare it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PatternDetail<'a> {
-    pub asset_id: &'a str,
-    pub description: &'a str,
-    pub decal: bool,
-}
-
-/// The 18 vanilla trim pattern definitions read from
-/// `data/minecraft/trim_pattern/*.json` of the pinned 26.3 resources: asset id,
-/// description JSON and decal flag. These are the inline values of the carried
-/// smithing-trim recipes; the pin exposes them as `RecipeTrimPattern::Inline`.
-pub const PATTERN_DETAILS: &[PatternDetail<'static>] = &[
-    PatternDetail {
-        asset_id: "minecraft:bolt",
-        description: "{\"translate\":\"trim_pattern.minecraft.bolt\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:coast",
-        description: "{\"translate\":\"trim_pattern.minecraft.coast\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:dune",
-        description: "{\"translate\":\"trim_pattern.minecraft.dune\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:eye",
-        description: "{\"translate\":\"trim_pattern.minecraft.eye\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:flow",
-        description: "{\"translate\":\"trim_pattern.minecraft.flow\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:host",
-        description: "{\"translate\":\"trim_pattern.minecraft.host\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:raiser",
-        description: "{\"translate\":\"trim_pattern.minecraft.raiser\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:rib",
-        description: "{\"translate\":\"trim_pattern.minecraft.rib\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:sentry",
-        description: "{\"translate\":\"trim_pattern.minecraft.sentry\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:shaper",
-        description: "{\"translate\":\"trim_pattern.minecraft.shaper\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:silence",
-        description: "{\"translate\":\"trim_pattern.minecraft.silence\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:snout",
-        description: "{\"translate\":\"trim_pattern.minecraft.snout\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:spire",
-        description: "{\"translate\":\"trim_pattern.minecraft.spire\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:tide",
-        description: "{\"translate\":\"trim_pattern.minecraft.tide\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:vex",
-        description: "{\"translate\":\"trim_pattern.minecraft.vex\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:ward",
-        description: "{\"translate\":\"trim_pattern.minecraft.ward\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:wayfinder",
-        description: "{\"translate\":\"trim_pattern.minecraft.wayfinder\"}",
-        decal: false,
-    },
-    PatternDetail {
-        asset_id: "minecraft:wild",
-        description: "{\"translate\":\"trim_pattern.minecraft.wild\"}",
-        decal: false,
-    },
-];
-
-/// The inline pattern detail whose asset id equals an entry's pattern id.
-pub fn pattern_detail(pattern: &str) -> Option<&'static PatternDetail<'static>> {
-    PATTERN_DETAILS.iter().find(|p| p.asset_id == pattern)
-}
-
 /// The translation key of an inline description in its JSON data form, if any.
 pub fn translated_key(description: &str) -> Option<&str> {
     const KEY: &str = "\"translate\"";
@@ -239,11 +23,8 @@ pub fn translated_key(description: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// The human-readable pattern name from the inline description's translate key:
-/// `{"translate":"trim_pattern.minecraft.coast"}` becomes `Coast`.
-pub fn pattern_name(detail: &PatternDetail<'_>) -> String {
-    let key = translated_key(detail.description).unwrap_or(detail.asset_id);
-    let tail = key.rsplit('.').next().unwrap_or(key);
+fn capitalized_tail(id: &str) -> String {
+    let tail = id.rsplit([':', '.', '/']).next().unwrap_or(id);
     let mut chars = tail.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
@@ -251,10 +32,16 @@ pub fn pattern_name(detail: &PatternDetail<'_>) -> String {
     }
 }
 
-/// The expanded detail pane: every parsed id, the base -> result preview, the
-/// pattern's name from its inline description and the inline decal flag.
+/// The expanded detail pane over a loaded pattern: every parsed id, the
+/// base -> result preview, the pattern name and the decal flag when the
+/// loaded data carries one (`unknown` for a bare registry reference, whose
+/// registry value the pin does not expose to mods).
 #[must_use]
-pub fn detail_pane(entry: &TrimEntry, detail: &PatternDetail<'_>) -> String {
+pub fn detail_pane_loaded(entry: &TrimEntry, detail: &LoadedPattern) -> String {
+    let decal = match detail.decal {
+        Some(flag) => flag.to_string(),
+        None => "unknown".to_owned(),
+    };
     format!(
         "template={} base={} material={} pattern={} result={} preview={}->{} name={} decal={}",
         entry.template,
@@ -264,8 +51,8 @@ pub fn detail_pane(entry: &TrimEntry, detail: &PatternDetail<'_>) -> String {
         entry.result,
         entry.base,
         entry.result,
-        pattern_name(detail),
-        detail.decal
+        detail.name(),
+        decal
     )
 }
 
@@ -303,10 +90,99 @@ impl TrimEntry {
     }
 }
 
+/// A trim pattern as loaded from the player's game data: either the inline
+/// definition a recipe carries, or a registry reference whose name derives
+/// from its id. `decal` is `None` for a registry reference — the pin exposes
+/// no registry-value read for `minecraft:trim_pattern` (see notes §13).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedPattern {
+    pub asset_id: String,
+    pub description: String,
+    pub decal: Option<bool>,
+}
+
+impl LoadedPattern {
+    /// A registry-reference pattern (`RecipeTrimPattern::Reference`).
+    pub fn reference(asset_id: impl Into<String>) -> Self {
+        Self {
+            asset_id: asset_id.into(),
+            description: String::new(),
+            decal: None,
+        }
+    }
+
+    /// An inline pattern definition (`RecipeTrimPattern::Inline`).
+    pub fn inline(
+        asset_id: impl Into<String>,
+        description: impl Into<String>,
+        decal: bool,
+    ) -> Self {
+        Self {
+            asset_id: asset_id.into(),
+            description: description.into(),
+            decal: Some(decal),
+        }
+    }
+
+    /// The human-readable pattern name: from the inline description's
+    /// translate key (`{"translate":"trim.example.wave"}` becomes `Wave`),
+    /// or, for a registry reference, from the id's path tail — the same
+    /// tail vanilla's `trim_pattern.minecraft.<path>` keys carry.
+    pub fn name(&self) -> String {
+        match translated_key(&self.description) {
+            Some(key) => capitalized_tail(key),
+            None => capitalized_tail(&self.asset_id),
+        }
+    }
+}
+
+/// One `minecraft:smithing_trim` recipe as read from the loaded game data,
+/// reduced to pure records before any rule runs on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedTrim {
+    pub template: String,
+    pub base: String,
+    pub material: String,
+    pub pattern: String,
+    pub detail: LoadedPattern,
+}
+
+impl LoadedTrim {
+    /// Builds a record from the loaded recipe's parsed fields.
+    pub fn new(
+        template: impl Into<String>,
+        base: impl Into<String>,
+        material: impl Into<String>,
+        pattern: impl Into<String>,
+        detail: LoadedPattern,
+    ) -> Self {
+        Self {
+            template: template.into(),
+            base: base.into(),
+            material: material.into(),
+            pattern: pattern.into(),
+            detail,
+        }
+    }
+
+    /// The display record: a trim's result is the base armour with a trim
+    /// component, so its item id is the base slot's label.
+    pub fn entry(&self) -> TrimEntry {
+        TrimEntry::new(
+            self.template.clone(),
+            self.base.clone(),
+            self.material.clone(),
+            self.pattern.clone(),
+            self.base.clone(),
+        )
+    }
+}
+
 /// The viewer's session state: a sorted, de-duplicated list and a selection.
 #[derive(Clone, Debug, Default)]
 pub struct Viewer {
     entries: Vec<TrimEntry>,
+    patterns: Vec<LoadedPattern>,
     selected: usize,
 }
 
@@ -326,8 +202,51 @@ impl Viewer {
         entries.dedup_by(|a, b| a == b);
         Self {
             entries,
+            patterns: Vec::new(),
             selected: 0,
         }
+    }
+
+    /// Builds a viewer from records loaded from the game's recipe table,
+    /// with the same sort and de-duplication as [`Viewer::new`]; each kept
+    /// row retains its loaded pattern detail.
+    pub fn from_loaded(records: Vec<LoadedTrim>) -> Self {
+        let mut rows: Vec<(TrimEntry, LoadedPattern)> = records
+            .into_iter()
+            .map(|r| {
+                let detail = r.detail.clone();
+                (r.entry(), detail)
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            (
+                &a.0.template,
+                &a.0.base,
+                &a.0.material,
+                &a.0.pattern,
+                &a.0.result,
+            )
+                .cmp(&(
+                    &b.0.template,
+                    &b.0.base,
+                    &b.0.material,
+                    &b.0.pattern,
+                    &b.0.result,
+                ))
+        });
+        rows.dedup_by(|a, b| a.0 == b.0);
+        let (entries, patterns) = rows.into_iter().unzip();
+        Self {
+            entries,
+            patterns,
+            selected: 0,
+        }
+    }
+
+    /// The loaded pattern detail of the selected row, if it came from
+    /// loaded records.
+    pub fn pattern_detail(&self) -> Option<&LoadedPattern> {
+        self.patterns.get(self.selected_index())
     }
 
     /// How many distinct recipes the viewer lists.
@@ -533,40 +452,6 @@ mod tests {
     }
 
     #[test]
-    fn vanilla_catalogue_is_the_18_distinct_sorted_trim_recipes() {
-        assert_eq!(VANILLA_TRIMS.len(), 18);
-        let mut ids: Vec<&str> = VANILLA_TRIMS.iter().map(|(t, _)| *t).collect();
-        let sorted = {
-            let mut copy = ids.clone();
-            copy.sort_unstable();
-            copy
-        };
-        assert_eq!(ids, sorted, "the catalogue is sorted by template id");
-        ids.sort_unstable();
-        ids.dedup();
-        assert_eq!(ids.len(), 18, "no template is repeated");
-        assert!(VANILLA_TRIMS.iter().all(
-            |(t, p)| t.contains("_armor_trim_smithing_template") && p.starts_with("minecraft:")
-        ));
-    }
-
-    #[test]
-    fn vanilla_entries_use_the_recipes_tag_slots() {
-        let entries = vanilla_entries();
-        assert_eq!(entries.len(), 18);
-        assert!(
-            entries
-                .iter()
-                .all(|e| e.base == "#minecraft:trimmable_armor"
-                    && e.material == "#minecraft:trim_materials"
-                    && e.result == e.base)
-        );
-        let v = Viewer::new(entries);
-        assert_eq!(v.len(), 18);
-        assert!(v.detail().contains("minecraft:bolt"), "first row is bolt");
-    }
-
-    #[test]
     fn trim_entry_new_keeps_the_ids_verbatim() {
         let e = TrimEntry::new("t", "b", "m", "p", "r");
         assert_eq!(
@@ -581,64 +466,114 @@ mod tests {
         );
     }
 
-    /// The full-list family of slice 0.1.2: the numbered pane names every row.
+    /// The full-list family: the numbered pane names every loaded row.
     #[test]
-    fn list_pane_numbers_every_one_of_the_eighteen_rows() {
-        let v = Viewer::new(vanilla_entries());
+    fn list_pane_numbers_every_loaded_row() {
+        let v = Viewer::from_loaded(vec![loaded_coast(), loaded_wave()]);
         let pane = v.list_pane();
         assert!(
-            pane.contains("1/18 template=minecraft:bolt_armor_trim_smithing_template"),
+            pane.contains("1/2 template=example:wave_armor_trim_smithing_template"),
             "pane: {pane}"
         );
         assert!(
-            pane.contains("18/18 template=minecraft:wild_armor_trim_smithing_template"),
+            pane.contains("2/2 template=minecraft:coast_armor_trim_smithing_template"),
             "pane: {pane}"
         );
-        assert_eq!(pane.matches(" template=").count(), 18, "pane: {pane}");
+        assert_eq!(pane.matches(" template=").count(), 2, "pane: {pane}");
     }
 
-    /// `select` reaches any existing row and refuses a row past the end.
+    /// `select` reaches any existing loaded row and refuses one past the end.
     #[test]
     fn select_moves_to_a_row_and_refuses_one_past_the_end() {
-        let mut v = Viewer::new(vanilla_entries());
-        assert!(v.select(17), "row 18 exists");
-        assert_eq!(v.selected_index(), 17);
+        let mut v = Viewer::from_loaded(vec![loaded_coast(), loaded_wave()]);
+        assert!(v.select(1), "row 2 exists");
+        assert_eq!(v.selected_index(), 1);
         let s = v.status_line();
-        assert!(s.contains("selected=18/18"), "status: {s}");
-        assert!(s.contains("pattern=minecraft:wild"), "status: {s}");
-        assert!(!v.select(18), "row 19 does not exist");
-        assert_eq!(v.selected_index(), 17, "a refused select does not move");
+        assert!(s.contains("selected=2/2"), "status: {s}");
+        assert!(s.contains("pattern=minecraft:coast"), "status: {s}");
+        assert!(!v.select(2), "row 3 does not exist");
+        assert_eq!(v.selected_index(), 1, "a refused select does not move");
     }
 
-    /// The detail-pane rule for slice 0.1.1: use the inline pattern's description
-    /// and decal flag to name the pattern and show the base -> result preview.
-    #[test]
-    fn detail_pane_names_the_pattern_and_previews_base_to_result() {
-        let v = Viewer::new(vec![TrimEntry::new(
+    fn loaded_coast() -> LoadedTrim {
+        LoadedTrim::new(
             "minecraft:coast_armor_trim_smithing_template",
-            TRIMMABLE_ARMOUR,
-            TRIM_MATERIALS,
+            "#minecraft:trimmable_armor",
+            "#minecraft:trim_materials",
             "minecraft:coast",
-            TRIMMABLE_ARMOUR,
-        )]);
-        let entry = v.selected().expect("the coast row is selected");
-        let detail = pattern_detail("minecraft:coast").expect("coast is a carried pattern");
-        let pane = detail_pane(entry, detail);
+            LoadedPattern::reference("minecraft:coast"),
+        )
+    }
+
+    fn loaded_wave() -> LoadedTrim {
+        LoadedTrim::new(
+            "example:wave_armor_trim_smithing_template",
+            "example:wave_chestplate",
+            "minecraft:gold_ingot",
+            "example:wave",
+            LoadedPattern::inline(
+                "example:wave",
+                "{\"translate\":\"trim.example.wave\"}",
+                true,
+            ),
+        )
+    }
+
+    /// Runtime-loaded records drive the viewer: a pattern the embedded
+    /// tables never knew flows through, duplicates drop, order is stable.
+    #[test]
+    fn loaded_records_flow_through_with_a_new_pattern() {
+        let mut v = Viewer::from_loaded(vec![loaded_wave(), loaded_coast(), loaded_coast()]);
+        assert_eq!(v.len(), 2, "duplicate loaded records are dropped");
+        assert_eq!(
+            v.selected().map(|e| e.pattern.as_str()),
+            Some("example:wave"),
+            "example:wave sorts before minecraft:coast by template id"
+        );
+        let detail = v.pattern_detail().expect("loaded pattern detail");
+        assert_eq!(detail.name(), "Wave");
+        assert_eq!(detail.decal, Some(true), "inline decal flows through");
+        assert!(v.select(1), "the second loaded row exists");
+        let detail = v.pattern_detail().expect("loaded pattern detail");
+        assert_eq!(detail.name(), "Coast");
+        assert_eq!(detail.decal, None, "a registry reference carries no decal");
+        assert!(!v.select(2), "no third row was loaded");
+    }
+
+    /// A loaded entry keeps the recipe file's slot labels verbatim and its
+    /// result is the base slot, as the smithing_trim rule applies it.
+    #[test]
+    fn loaded_entries_use_the_records_slot_labels_verbatim() {
+        let e = loaded_coast().entry();
+        assert_eq!(e.template, "minecraft:coast_armor_trim_smithing_template");
+        assert_eq!(e.base, "#minecraft:trimmable_armor");
+        assert_eq!(e.material, "#minecraft:trim_materials");
+        assert_eq!(e.pattern, "minecraft:coast");
+        assert_eq!(e.result, e.base);
+        let w = loaded_wave().entry();
+        assert_eq!(w.base, "example:wave_chestplate");
+        assert_eq!(w.result, w.base);
+    }
+
+    /// The detail pane over loaded data: an inline pattern names itself and
+    /// keeps its decal; a registry reference names itself from its id and
+    /// reports the decal honestly as unknown.
+    #[test]
+    fn detail_pane_loaded_names_patterns_and_reports_decal_honestly() {
+        let wave = loaded_wave();
+        let pane = detail_pane_loaded(&wave.entry(), &wave.detail);
+        assert!(pane.contains("name=Wave"), "pane: {pane}");
+        assert!(pane.contains("decal=true"), "pane: {pane}");
         assert!(
-            pane.contains("minecraft:coast_armor_trim_smithing_template"),
+            pane.contains("preview=example:wave_chestplate->example:wave_chestplate"),
             "pane: {pane}"
         );
+        let coast = loaded_coast();
+        let pane = detail_pane_loaded(&coast.entry(), &coast.detail);
+        assert!(pane.contains("name=Coast"), "pane: {pane}");
         assert!(
-            pane.contains("name=Coast"),
-            "the inline description names the pattern: {pane}"
-        );
-        assert!(
-            pane.contains("decal=false"),
-            "the inline decal flag is shown: {pane}"
-        );
-        assert!(
-            pane.contains("preview=#minecraft:trimmable_armor->#minecraft:trimmable_armor"),
-            "the base -> result preview is shown: {pane}"
+            pane.contains("decal=unknown"),
+            "a registry reference has no readable decal: {pane}"
         );
     }
 }

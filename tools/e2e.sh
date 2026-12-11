@@ -7,7 +7,8 @@
 #   2. status parses a real recipe count and selection index;
 #   3. ctl ui reads the mod screen's widget labels with the parsed template,
 #      base, material, pattern and result ids plus the expanded detail pane
-#      (pattern name, decal flag, base -> result preview from the inline pattern);
+#      (pattern name, decal flag or unknown for a registry reference,
+#       base -> result preview from the loaded pattern);
 #   4. /smithingtemplateviewer next moves the parsed detail label from bolt to
 #      coast and the chat status reports pattern=minecraft:coast, then Previous
 #      restores it (a differential, so a hardcoded label cannot pass);
@@ -67,7 +68,7 @@ cleanup() {
     local status=$?
     ctl quit >/dev/null 2>&1 || true
     sleep 1
-    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.1-game.log" 2>/dev/null || true
+    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.3-game.log" 2>/dev/null || true
     rm -rf "$SCRATCH"
     echo "EXIT:$status"
 }
@@ -95,7 +96,7 @@ reply=$(chat open); echo "open: $reply"
 has "$reply" "recipes=" || fail "open did not report a catalogue: $reply"
 status=$(line status); echo "status: $status"
 count=$(echo "$status" | sed -n 's/.*recipes=\([0-9][0-9]*\).*/\1/p')
-[ -n "$count" ] && [ "$count" -gt 0 ] || fail "no smithing trim recipes were loaded: $status"
+[ "$count" = 18 ] || fail "expected recipes=18 from the loaded game data, got $count: $status"
 has "$status" "selected=1/$count" || fail "the first row is not selected: $status"
 [ "$(screen_now)" = mod ] || fail "open did not open a mod screen (screen=$(screen_now))"
 
@@ -107,8 +108,8 @@ detail_before=$(echo "$labels" | grep -m1 '^template=.*_armor_trim_smithing_temp
 [ -n "$detail_before" ] || fail "no parsed template label in ctl ui: $labels"
 echo "  detail: $detail_before"
 has "$detail_before" "minecraft:bolt_armor_trim_smithing_template" || fail "the first detail pane is not bolt: $detail_before"
-has "$detail_before" "name=Bolt" || fail "the inline pattern name is missing from the detail pane: $detail_before"
-has "$detail_before" "decal=false" || fail "the inline decal flag is missing from the detail pane: $detail_before"
+has "$detail_before" "name=Bolt" || fail "the pattern name is missing from the detail pane: $detail_before"
+has "$detail_before" "decal=unknown" || fail "a registry-reference pattern must report decal=unknown (no registry value read at this pin): $detail_before"
 has "$detail_before" "preview=#minecraft:trimmable_armor->#minecraft:trimmable_armor" \
     || fail "the base -> result preview is missing from the detail pane: $detail_before"
 echo "$labels" | grep -F 'material=#minecraft:trim_materials' >/dev/null \
@@ -132,8 +133,8 @@ has "$detail_after" "minecraft:coast_armor_trim_smithing_template" \
     || fail "the parsed detail label did not move to coast: $detail_after"
 [ "$detail_after" != "$detail_before" ] || fail "Next did not change the parsed detail label: $detail_after"
 echo "  now: $detail_after"
-has "$detail_after" "name=Coast" || fail "the coast inline pattern name is missing: $detail_after"
-has "$detail_after" "decal=false" || fail "the coast inline decal flag is missing: $detail_after"
+has "$detail_after" "name=Coast" || fail "the coast pattern name is missing: $detail_after"
+has "$detail_after" "decal=unknown" || fail "the coast registry-reference pattern must report decal=unknown: $detail_after"
 
 say "Previous restores the parsed detail label"
 prev_id=$(ctl ui | jq -r '.widgets[] | select(.label == "< Previous") | .id' | head -1)
@@ -162,7 +163,7 @@ has "$row18" "name=Wild" || fail "the wild pattern name is missing: $row18"
 echo "  row18: $row18"
 
 say "ctl screenshot of the mod-owned viewer"
-SHOT=${SHOT:-$EV/e2e-0.1.2-viewer.png}
+SHOT=${SHOT:-$EV/e2e-0.1.3-viewer.png}
 mkdir -p "$(dirname "$SHOT")"
 ctl screenshot "$SHOT" >/dev/null || fail "ctl screenshot did not write a frame"
 [ -s "$SHOT" ] || fail "the screenshot file is empty"
@@ -181,4 +182,4 @@ say "Escape closes the mod screen"
 ctl key esc tap >/dev/null; ctl wait 2 >/dev/null
 [ "$(screen_now)" = playing ] || fail "Escape did not close the mod screen (screen=$(screen_now))"
 
-echo "PASS: the smithingtemplateviewer package loads the vanilla smithing_trim catalogue into a mod-owned screen, parses every template/base/material/pattern/result id and the expanded detail pane (inline pattern name, decal flag, base -> result preview) through ctl ui, moves the parsed label from bolt to coast with /smithingtemplateviewer next and a parsed chat status, restores it on Previous, and closes on Escape"
+echo "PASS: the smithingtemplateviewer package loads the vanilla smithing_trim catalogue at runtime into a mod-owned screen, parses every template/base/material/pattern/result id and the expanded detail pane (pattern name, decal flag or unknown, base -> result preview) through ctl ui, moves the parsed label from bolt to coast with /smithingtemplateviewer next and a parsed chat status, restores it on Previous, and closes on Escape"

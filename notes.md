@@ -325,7 +325,99 @@ bad-exit=0`; `check-skills.py --notes ports/smithingtemplateviewer --strict` →
 Evidence: `ports/_shared/evidence/smithingtemplateviewer/repin-11cd443/` (`REPORT.md`, both e2e legs, the
 screenshot, the four gate logs and the red test log).
 
-## 12. Next slice
+## 12. Slice 0.1.3 — reviewer fix: runtime vanilla data + VALIDATION.md (2026-12-11, pin `11cd443`)
+
+**Reviewer items (PR #1916, NikitaMGrimm, verbatim basis).** *"It's **blocked on Mojang
+data (item 4)**. `src/runtime.rs:24` hardcodes the 18 vanilla smithing-trim recipes, and
+`src/runtime.rs:132` hardcodes the vanilla trim-pattern table. MOD-POLICY counts copied
+game-data tables as Mojang data. **Fix:** 1. Read the recipes and trim patterns from the
+player's loaded game data at runtime, using the recipe and registry access in the mod
+API, instead of embedding them. 2. Add the `VALIDATION.md` or build output that
+`RECEIPT.md:16` points to (item 7), as on #1915."*
+
+**Gate (measured at the pin, before any code; `reviewerfix-gate.log`).** The §4 claim
+("`recipes_of_type` exposes only custom recipe types") is stale at `11cd443`:
+`Host::recipes_of_type` (`crates/horizon-mod-vocab/src/host/recipes.rs:29`, doc `:9-16`)
+answers vanilla types from the live table, and both smithing serializers report kind
+`minecraft:smithing` (pin `crates/horizon-client/src/crafting/mod_kinds.rs:40-41`), typed
+as `RecipeRule::SmithingTrim { template, base, addition, pattern }`
+(`recipe_rule.rs:155-164`, SDK) with `RecipeTrimPattern::Reference(String)` /
+`Inline { asset_id, description, decal }` (`recipe_rule.rs:110-122`). The game parses a
+string `pattern` to `Reference` and an object pattern to `Inline` (pin
+`crates/horizon-client/src/stations.rs:719-732`) — vanilla's 18 recipes use the string
+form. **No mod-facing read resolves a `Reference` to its registry value:**
+`registry_entry`/`registry_entries` carry only the registry and entry identifiers
+(`host/keys.rs:33,38`; `content/registry_entry.rs:8-13`), and `LevelRef::datapack_read`
+covers only registries a mod declared, with vanilla registries refused
+(`parts/datapack_registries.rs:51-56`; `host/levels.rs:126-133`). So: recipes and pattern
+ids are runtime-present; the trim-pattern registry *value* (description/decal of a
+`Reference`) is `blocked(trim-pattern-registry-value)`.
+
+**Per-item verdicts.**
+1. *Recipes (item 4, first half) — **fixed**.* `VANILLA_TRIMS` and `vanilla_entries()`
+   are deleted. `load(host)` reads `recipes_of_type("minecraft:smithing")`, keeps the
+   `SmithingTrim` rules, and labels the slots from the loaded recipe files
+   (`Recipe.json`, falling back to the parsed ingredient's display order), so tag slots
+   stay tags (`#minecraft:trimmable_armor`) exactly as the pack wrote them. Mod-added
+   trim recipes now appear too.
+2. *Trim patterns (item 4, second half) — **fixed for ids and inline values;
+   `blocked(trim-pattern-registry-value)` for reference values**.* `PATTERN_DETAILS` is
+   deleted. An `Inline` pattern's asset id, description and decal come from the loaded
+   recipe. A `Reference` pattern contributes its id from the recipe; the pure runtime
+   derives the display name from the id's path tail (the tail vanilla's
+   `trim_pattern.minecraft.<path>` keys carry — pin `stations.rs:1840`) and reports
+   `decal=unknown` rather than inventing a flag. No 18-row table remains anywhere in
+   `src/`.
+3. *VALIDATION.md (item 7) — **fixed**.* Added at the port root in the #1915 shape
+   (ladder table with exact commands/results). It is not packed in the `.hmod`
+   (10 entries); the publisher carries it: `var/autopilot/publish.py` copies `FILES`
+   (which lists `VALIDATION.md` at `:19-21`) into the author repo and its generated
+   `RECEIPT.md` points at it (`:145-154`).
+
+**TDD.** Red (`reviewerfix-test-red.log`): `FAILED. 13 passed; 3 failed`, exit 101 — the
+three new loaded-record tests (new pattern id flows through, slot labels verbatim,
+detail pane names/decal honesty) against stub rules. Green: **13 passed, 0 failed**;
+clippy `-D warnings` exit 0; `cargo fmt --check` exit 0. Every cargo step ran through
+`build-slot.sh` forwarded to the remote runner — `BUILD_LOCAL` unset for all steps, no
+scoped local step was needed. Test fixtures use two hand-made loaded records (coast
+reference, example wave inline) — test data, not shipped tables.
+
+**Package 0.1.3.** `smithingtemplateviewer.hmod`, **18,532 B**, SHA-256
+`0cc6b466e46eb73a4a71b53010052f19084ebd7add2bc360e346bea489c8984c`, 10 entries, version
+`0.1.3`. Built twice with `rm -f Cargo.lock && cargo horizon-mod build` — `cmp`-identical,
+**no packed `Cargo.lock`** (0.1.2 packed one; the lock is deleted before each build and
+the port tree carries none). `check`: `0.1.3 (native-mod, format
+native-1/11cd443…/e59da909…, for 26.3)`, exit 0. `fits --build 11cd443…`: `11cd443  made
+for`, exit 0. `verify-sdk-package.py` → **1/1** (including "no packed Cargo.lock").
+
+**In game** (launcher-built game, `Compiling smithingtemplateviewer (1 of 1)`,
+`--offscreen`, scratch home):
+- default leg **PASS + EXIT:0** — `open` reports `recipes=18` from the loaded table;
+  `ctl ui` detail `…name=Bolt decal=unknown`; `next` → `selected=2/18 …
+  pattern=minecraft:coast`; Previous restores bolt; `list` numbers 18 rows;
+  `select 18` → `selected=18/18 … pattern=minecraft:wild`, detail `name=Wild
+  decal=unknown`; Escape closes;
+- counterfactual `SELFTEST=1` **FAIL + EXIT:1** at `FAIL: SELFTEST: the inverted
+  assertion is alive; the old label is gone`;
+- `e2e-0.1.3-viewer.png` opened with `read`: title bar, `< Previous` / `Next >`, detail
+  strip ending `name=Wild decal=unknown`, status `recipes=18 selected=18/18`, rows
+  `1/18 bolt` … `5/18 flow` — agreeing with the parsed `ctl ui` set. **The §11
+  text-overflow defect is still present** (label text bleeds past the panel's right
+  edge); recorded, not claimed fixed — it is the next slice below.
+
+**Gates.** `check-e2e-logs.py smithingtemplateviewer --strict` → `logs=8 ok=8
+missing-exit=0 bad-exit=0`; `check-slice.py smithingtemplateviewer --strict` → exit 0
+(see the slice report). Evidence: `ports/_shared/evidence/smithingtemplateviewer/
+reviewerfix-*` plus `e2e-0.1.3.log` / `e2e-selftest-0.1.3.log` and the screenshot under
+`smithingtemplateviewer-e2e/`.
+
+Changelog 0.1.3: read the smithing-trim catalogue and trim patterns from the loaded
+game data (`recipes_of_type("minecraft:smithing")`); delete the embedded
+`VANILLA_TRIMS`/`PATTERN_DETAILS` tables; registry-reference patterns report
+`decal=unknown` (no registry-value read at this pin); add `VALIDATION.md`; no packed
+`Cargo.lock`.
+
+## 13. Next slice
 
 **Family:** the viewer's panel layout — clip and wrap the row/status/detail labels to the 380 px panel (and
 add a scroll offset for rows past the visible area), so nothing is drawn outside the frame.
