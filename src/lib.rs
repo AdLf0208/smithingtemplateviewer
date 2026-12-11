@@ -39,6 +39,20 @@ fn slot_label(file: &mod_api::serde_json::Value, key: &str, ingredient: &Ingredi
     ingredient.items.iter().min().cloned().unwrap_or_default()
 }
 
+/// The concrete member ids a loaded ingredient carries: its full candidate
+/// set (`Ingredient::items`, expanded from a tag at recipe load) unioned
+/// with its display order (`Ingredient::order`). The pure runtime picks
+/// each tag slot's representative (first sorted member) from this list.
+fn ingredient_members(ingredient: &Ingredient) -> Vec<String> {
+    let mut members: Vec<String> = ingredient.items.iter().cloned().collect();
+    for id in &ingredient.order {
+        if !members.contains(id) {
+            members.push(id.clone());
+        }
+    }
+    members
+}
+
 /// An inline pattern's description component in the JSON data form the pure
 /// runtime reads: a `{"translate":"..."}` compound keeps its key; a plain
 /// string keeps its text.
@@ -163,13 +177,16 @@ impl Mod {
                 continue;
             };
             let detail = loaded_pattern(pattern);
-            records.push(runtime::LoadedTrim::new(
-                slot_label(&recipe.json, "template", template),
-                slot_label(&recipe.json, "base", base),
-                slot_label(&recipe.json, "addition", addition),
-                detail.asset_id.clone(),
-                detail,
-            ));
+            records.push(
+                runtime::LoadedTrim::new(
+                    slot_label(&recipe.json, "template", template),
+                    slot_label(&recipe.json, "base", base),
+                    slot_label(&recipe.json, "addition", addition),
+                    detail.asset_id.clone(),
+                    detail,
+                )
+                .with_slot_members(ingredient_members(base), ingredient_members(addition)),
+            );
         }
         self.state().viewer = Viewer::from_loaded(records);
     }
@@ -452,13 +469,13 @@ impl Hooks for Mod {
         // Measure first (the state lock is free here): wrapping decides how
         // many rows fit, and the row window follows the selection.
         let detail_lines = runtime::wrap_label(&pane, inner_w, |s| draw.text_width(s));
-        let (status, selected_index, selected, has_any) = {
+        let (status, selected_index, has_any, selected_icons) = {
             let state = self.state();
             (
                 state.viewer.status_line(),
                 state.viewer.selected_index(),
-                state.viewer.selected().cloned(),
                 !state.viewer.is_empty(),
+                state.viewer.selected_icon_ids().cloned(),
             )
         };
         let status_lines = runtime::wrap_label(&status, inner_w, |s| draw.text_width(s));
@@ -617,17 +634,19 @@ impl Hooks for Mod {
                 false,
             );
         }
-        if let (Some(entry), Some(strip)) = (selected.as_ref(), icon_strip) {
+        if let (Some(icons), Some(strip)) = (selected_icons.as_ref(), icon_strip) {
             // Inside the frame clip pushed above: `DrawContext::item` draws
             // an item's icon at 16 GUI px in a slot (`host/draw.rs:74-76`),
-            // resolved by `Host::item_key` (`host/items.rs:22`). Tag slots
-            // (`#minecraft:...`) do not parse as identifiers and are skipped;
-            // concrete ids (the template, and mod-added base/material ids)
-            // draw in template/base/material/result order.
-            for (index, id) in [&entry.template, &entry.base, &entry.material, &entry.result]
-                .into_iter()
-                .enumerate()
-            {
+            // resolved by `Host::item_key` (`host/items.rs:22`). The cells
+            // carry the pure runtime's resolved ids in
+            // template/base/material/result order: a tag slot draws its
+            // representative member (first sorted concrete member of the
+            // loaded ingredient), a concrete slot draws itself, and an
+            // empty/unknown tag leaves its cell empty.
+            for (index, id) in icons.iter().enumerate() {
+                let Some(id) = id else {
+                    continue;
+                };
                 if let Some(cell) = runtime::icon_cell(strip, index)
                     && let Some(key) = Identifier::parse(id)
                         .ok()

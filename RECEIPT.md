@@ -1,11 +1,11 @@
-# Package receipt — smithingtemplateviewer 0.1.5
+# Package receipt — smithingtemplateviewer 0.1.6
 
 | field | value |
 |---|---|
-| version | `0.1.5` |
+| version | `0.1.6` |
 | file | `smithingtemplateviewer.hmod` |
-| bytes | 24,516 |
-| sha256 | `55f775e7cf3440c14bc7545dcf057cebab14c49f90f90879eaa67acd815b1fbe` |
+| bytes | 26,307 |
+| sha256 | `f8bd3633cacdc0d71a9dee133976b0c5a995e7ef0cad4026289d580208d99830` |
 | source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
 | horizon | `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` |

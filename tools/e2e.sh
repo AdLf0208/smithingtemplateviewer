@@ -68,7 +68,7 @@ cleanup() {
     local status=$?
     ctl quit >/dev/null 2>&1 || true
     sleep 1
-    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.5-game.log" 2>/dev/null || true
+    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.6-game.log" 2>/dev/null || true
     rm -rf "$SCRATCH"
     echo "EXIT:$status"
 }
@@ -143,17 +143,20 @@ ctl click "$prev_id" >/dev/null; ctl wait 3 >/dev/null
 detail_back=$(ui_labels | grep -m1 '^template=' || true)
 [ "$detail_back" = "$detail_before" ] || fail "Previous did not restore the parsed detail label: $detail_back"
 
-# --- slice 0.1.5: item-preview icon strip at select 1 (bolt) ----------------
+# --- slices 0.1.5/0.1.6: item-preview icon strip at select 1 (bolt) --------
 # Strip derivation (stated before playing): panel GUI x=23..403, y=8..232;
 # inner area bottom = 222. The pure layout rule (runtime::icon_layout)
 # bottom-anchors the strip at GUI y=222-16=206, x=inner_x=33, cells 16 px at
-# a 20 px pitch (template/base/material/result). bolt is select 1; its
-# template id is a concrete item, so cell 0 ([33,206,16,16]) must carry the
-# bolt template icon; base/material/result are `#minecraft:` tags, which do
-# not parse as item ids, so cells 1-3 stay panel colour. A strip pixel is
-# any decoded pixel != the opaque panel fill (18,20,24).
-say "select-1 screenshot: bolt template icon in the inside-panel strip"
-SHOT1=$EV/e2e-0.1.5-select1.png
+# a 20 px pitch (template/base/material/result). bolt is select 1; cell 0
+# ([33,206,16,16]) carries the bolt template icon itself. The base/result
+# slot is the tag #minecraft:trimmable_armor and the material slot is
+# #minecraft:trim_materials; each cell 1-3 draws the slot's representative
+# member (first sorted concrete member of the loaded ingredient):
+# cell 1 base = minecraft:chainmail_boots, cell 2 material =
+# minecraft:amethyst_shard, cell 3 result = minecraft:chainmail_boots.
+# A strip pixel is any decoded pixel != the opaque panel fill (18,20,24).
+say "select-1 screenshot: bolt template + tag-representative icons in the strip"
+SHOT1=$EV/e2e-0.1.6-select1.png
 mkdir -p "$(dirname "$SHOT1")"
 ctl wait 240 >/dev/null
 ctl screenshot "$SHOT1" >/dev/null || fail "ctl screenshot did not write the select-1 frame"
@@ -213,18 +216,26 @@ def cell_count(gx, gy, gs):
     x0, x1 = int(gx * sx), int((gx + gs) * sx)
     y0, y1 = int(gy * sy), int((gy + gs) * sy)
     return sum(1 for y in range(y0, y1) for x in range(x0, x1) if px(x, y) != (18, 20, 24))
-template = cell_count(33, 206, 16)
-others = sum(cell_count(33 + i * 20, 206, 16) for i in (1, 2, 3))
-print(f"png={w}x{h} STRIP_TEMPLATE={template} STRIP_OTHER_CELLS={others}")
+cells = [cell_count(33 + i * 20, 206, 16) for i in range(4)]
+template = cells[0]
+others = sum(cells[1:])
+print(f"png={w}x{h} CELL0={cells[0]} CELL1={cells[1]} CELL2={cells[2]} CELL3={cells[3]} STRIP_TEMPLATE={template} STRIP_OTHER_CELLS={others}")
 PYEOF
 ) || fail "the PNG strip parse failed: $strip_counts"
 echo "  strip: $strip_counts"
 template_count=$(echo "$strip_counts" | sed -n 's/.*STRIP_TEMPLATE=\([0-9]*\).*/\1/p')
 other_count=$(echo "$strip_counts" | sed -n 's/.*STRIP_OTHER_CELLS=\([0-9]*\).*/\1/p')
-[ -n "$template_count" ] && [ -n "$other_count" ] || fail "strip counts missing: $strip_counts"
+cell1_count=$(echo "$strip_counts" | sed -n 's/.*CELL1=\([0-9]*\).*/\1/p')
+cell2_count=$(echo "$strip_counts" | sed -n 's/.*CELL2=\([0-9]*\).*/\1/p')
+cell3_count=$(echo "$strip_counts" | sed -n 's/.*CELL3=\([0-9]*\).*/\1/p')
+[ -n "$template_count" ] && [ -n "$other_count" ] && [ -n "$cell1_count" ] && [ -n "$cell2_count" ] && [ -n "$cell3_count" ] \
+    || fail "strip counts missing: $strip_counts"
 [ "$template_count" -ge 20 ] || fail "bolt template icon pixels missing from the strip cell (STRIP_TEMPLATE=$template_count)"
-[ "$other_count" = 0 ] || fail "tag cells are not empty in the icon strip (STRIP_OTHER_CELLS=$other_count)"
-echo "  bolt icon present in strip cell 0: STRIP_TEMPLATE=$template_count STRIP_OTHER_CELLS=$other_count"
+[ "$other_count" -gt 0 ] || fail "tag representative cells are empty in the icon strip (STRIP_OTHER_CELLS=$other_count)"
+[ "$cell1_count" -ge 20 ] || fail "base representative icon (minecraft:chainmail_boots) missing from strip cell 1 (CELL1=$cell1_count)"
+[ "$cell2_count" -ge 20 ] || fail "material representative icon (minecraft:amethyst_shard) missing from strip cell 2 (CELL2=$cell2_count)"
+[ "$cell3_count" -ge 20 ] || fail "result representative icon (minecraft:chainmail_boots) missing from strip cell 3 (CELL3=$cell3_count)"
+echo "  strip cells occupied: STRIP_TEMPLATE=$template_count CELL1=$cell1_count CELL2=$cell2_count CELL3=$cell3_count STRIP_OTHER_CELLS=$other_count"
 
 # --- slice 0.1.2: the full 18-row list pane and the row selector -------------
 say "list prints the full numbered pane and select 18 reaches the wild row"
@@ -246,8 +257,8 @@ has "$row18" "name=Wild" || fail "the wild pattern name is missing: $row18"
 has "$row18" "decal=unknown" || fail "the wild registry-reference pattern must report decal=unknown: $row18"
 echo "  row18: $row18"
 
-say "ctl screenshot of the mod-owned viewer (layout slice 0.1.4, icons 0.1.5)"
-SHOT=${SHOT:-$EV/e2e-0.1.5-viewer.png}
+say "ctl screenshot of the mod-owned viewer (layout slice 0.1.4, icons 0.1.5-0.1.6)"
+SHOT=${SHOT:-$EV/e2e-0.1.6-viewer.png}
 mkdir -p "$(dirname "$SHOT")"
 # Hide the HUD (chat history and the tutorial overlay) so the band assertion
 # below measures the panel's own drawing, not HUD text outside the panel.
@@ -332,6 +343,9 @@ left_text=$(echo "$band_counts" | sed -n 's/.*LEFT_TEXT=\([0-9]*\).*/\1/p')
 [ -n "$right_text" ] && [ -n "$left_text" ] || fail "band counts missing: $band_counts"
 
 if [ "$SELFTEST" = 1 ]; then
+    say "SELFTEST: assert strip cells 1-3 ARE empty — this must fail"
+    [ "$other_count" -eq 0 ] \
+        || fail "SELFTEST: strip cells 1-3 are occupied, so the tag-icon assertion can fail (STRIP_OTHER_CELLS=$other_count CELL1=$cell1_count CELL2=$cell2_count CELL3=$cell3_count)"
     say "SELFTEST: assert the bolt icon strip IS empty — this must fail"
     [ "$template_count" -eq 0 ] \
         || fail "SELFTEST: the bolt icon strip is occupied, so the strip assertion can fail (STRIP_TEMPLATE=$template_count)"
@@ -355,4 +369,4 @@ say "Escape closes the mod screen"
 ctl key esc tap >/dev/null; ctl wait 2 >/dev/null
 [ "$(screen_now)" = playing ] || fail "Escape did not close the mod screen (screen=$(screen_now))"
 
-echo "PASS: the smithingtemplateviewer package loads the vanilla smithing_trim catalogue at runtime into a mod-owned screen, parses every template/base/material/pattern/result id and the expanded detail pane (pattern name, decal flag or unknown, base -> result preview) through ctl ui, moves the parsed label from bolt to coast with /smithingtemplateviewer next and a parsed chat status, restores it on Previous, draws the bolt template icon in the inside-panel strip at select 1 with both outside bands still 0, and closes on Escape"
+echo "PASS: the smithingtemplateviewer package loads the vanilla smithing_trim catalogue at runtime into a mod-owned screen, parses every template/base/material/pattern/result id and the expanded detail pane (pattern name, decal flag or unknown, base -> result preview) through ctl ui, moves the parsed label from bolt to coast with /smithingtemplateviewer next and a parsed chat status, restores it on Previous, draws the bolt template icon plus the base/material/result tag representatives (chainmail_boots/amethyst_shard/chainmail_boots) in the inside-panel strip at select 1 with both outside bands still 0, and closes on Escape"

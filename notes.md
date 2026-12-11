@@ -121,7 +121,7 @@ internally consistent at this version.
 | template / base / material / pattern / result ids (`SmithingTrimRecipe` fields via AT) | **tested** | unit: `detail_names_all_five_fields_of_the_selected_entry`, `vanilla_entries_use_the_recipes_tag_slots`; in game: `ctl ui` detail label contains all five parsed ids |
 | category title `smithingviewer.category.name` | **tested** | carried `en_us`/`ja_jp`/`tr_tr` byte counts (201 B); `ctl ui` title label "Smithing Trim Viewer" |
 | selection cycle (JEI/EMI category focus + `ClickHandler`) | **tested** | unit: `next_and_prev_wrap_in_both_directions`; in game: `ctl click` on Next changes the parsed detail label from `bolt` to `coast` and `status selected=2/18` (differential) |
-| armour trim preview (`GuiGraphics` + `buttons.png`) | **tested** (0.1.1 detail pane, 0.1.2 rows, 0.1.5 icons) | `ctl ui` detail label carries `preview=<base>-><result>` and `name=<Pattern>`; the rendered frame shows the panel, both arrows and the numbered rows; from 0.1.5 the selected entry's concrete item icons draw in a strip inside the panel (template cell occupied, tag cells empty — see §16); the `buttons.png` texture sprite itself is still not carried (plain widgets instead) — a documented deviation, not a gap |
+| armour trim preview (`GuiGraphics` + `buttons.png`) | **tested** (0.1.1 detail pane, 0.1.2 rows, 0.1.5 icons, 0.1.6 tag icons) | `ctl ui` detail label carries `preview=<base>-><result>` and `name=<Pattern>`; the rendered frame shows the panel, both arrows and the numbered rows; from 0.1.5 the selected entry's concrete item icons draw in a strip inside the panel, and from 0.1.6 tag slots draw their representative member (first sorted concrete member of the loaded ingredient — see §18); the `buttons.png` texture sprite itself is still not carried (plain widgets instead) — a documented deviation, not a gap |
 | full 18-row list + row selector (`ClickHandler`/category list) | **tested** (0.1.2) | unit: `list_pane_numbers_every_one_of_the_eighteen_rows`, `select_moves_to_a_row_and_refuses_one_past_the_end`; in game: `/smithingtemplateviewer list` prints 18 numbered rows, `select 18` moves the parsed label to `name=Wild`, `selected=18/18`; `SELFTEST=1` asserts a 19th row and exits 1 |
 | config (`Config`) | not ported | no mod-writable config surface at this pin; the viewer is stateless |
 | EMI plugin/category/recipe | not ported | redundant with the JEI path — both describe the same category, and neither host exists in Horizon |
@@ -584,3 +584,88 @@ non-panel pixels in strip cells 1–3 as well as cell 0 (`STRIP_OTHER_CELLS>0`, 
 per cell) while both outside bands stay 0 and `ctl ui` labels are unchanged; a `SELFTEST=1` leg
 asserting cells 1–3 empty must end `EXIT:1`. Carried sub-gap unchanged:
 `blocked(trim-pattern-registry-value)` (`decal=unknown`).
+
+## 18. Slice 0.1.6 — representative icons for tag slots (2026-12-11, pin `11cd443`)
+
+**Gate — PASS (measured before any code; `tagicons-gate-measure.log`).** The loaded recipe's
+`Ingredient` carries the expanded membership as strings: SDK vocab `Ingredient.items`/`order` —
+"a set of accepted items (expanded from an item, list or tag)" with `items: HashSet<String>` the
+full candidate set and `order` the display order
+(`ports/_shared/sdk/11cd443/crates/horizon-mod-vocab/src/item/crafting.rs:32-54`) — and the pin
+parser expands a `#tag` ingredient at recipe load via `item_tag_order`
+(`ports/_shared/pins/horizon-11cd443/crates/horizon-client/src/crafting/ingredient.rs:252-282`).
+The merged-tag service corroborates (`Tags::items` in vanilla order, `world/tags.rs:53-61`, via
+`host.tags()`, `host/tags.rs:7-11`) but was not needed: membership arrives with the recipe the
+viewer already loads. No `blocked(<symbol>)`.
+
+**Representative-choice rule (stated before coding/playing).** First sorted member: the
+lexicographically smallest concrete (non-`#`) member id of the fully expanded tag; a concrete
+slot represents itself; an empty/unknown tag leaves the cell empty. From the loaded 26.3 tag
+data (`data/minecraft/tags/item/`, `trimmable_armor` expanding its nested foot/leg/chest/head
+tags): `#minecraft:trimmable_armor` (29 members) → `minecraft:chainmail_boots` (vanilla-order
+first would be `leather_boots`); `#minecraft:trim_materials` (11 members) →
+`minecraft:amethyst_shard`; result is the base tag → `minecraft:chainmail_boots`. This is a
+deviation to state plainly: a tag has no single icon, so the strip shows one named member per
+tag slot, chosen deterministically, while `ctl ui` labels keep printing the tag itself.
+
+**TDD red first (pure `runtime`; 3 new tests failed against stubs, 21 passed, exit 101,
+`tagicons-test-red.log`).** `representative_picks_the_first_sorted_member_of_a_tag_slot`,
+`representative_keeps_concrete_slots_and_leaves_unknown_tags_empty`,
+`icon_ids_map_all_four_cells_and_follow_the_selection`. Green: **24 passed** (was 21), exit 0;
+clippy `-D warnings` exit 0; `cargo fmt --check` exit 0 (after re-wrapping two calls) — all
+cargo through `build-slot.sh`, forwarded, `BUILD_LOCAL` unset, no scoped local step.
+
+**Glue.** `load()` injects each base/addition ingredient's `items ∪ order` member ids into
+`LoadedTrim::with_slot_members`; `Viewer` resolves each row's four cell ids once at load via
+`runtime::icon_ids` (`representative_id` per slot, result sharing the base membership);
+`screen_render_post` draws `selected_icon_ids()` inside the existing frame clip with the same
+`draw.item` surface as 0.1.5. Template cell logic is unchanged (a concrete slot represents
+itself). No probe/debug drawing ships (grep of `src/` clean; the per-cell parser lives in
+`tools/e2e.sh`).
+
+**Package `smithingtemplateviewer.hmod` 0.1.6, 26,307 B**, SHA-256
+`f8bd3633cacdc0d71a9dee133976b0c5a995e7ef0cad4026289d580208d99830`, 10 entries, built twice
+`cmp`-identical with `rm -f Cargo.lock` first (no packed lock); `check` and `fits --build
+11cd443…` exit 0; `verify-sdk-package.py` 1/1.
+
+**In game** (launcher-built, `Compiling smithingtemplateviewer (1 of 1)`, `--offscreen`):
+default leg **PASS + EXIT:0** (`e2e-0.1.6.log`) — `recipes=18`, detail `…name=Bolt
+decal=unknown` in `ctl ui` (labels unchanged from 0.1.5), next/Previous, `list`, `select 18`,
+Escape. Strip on the select-1 frame, per cell (panel fill `(18,20,24)`, cells at GUI
+[33,206,16,16] stepping 20 px): **`CELL0=1476 CELL1=792 CELL2=801 CELL3=792
+STRIP_OTHER_CELLS=2385`** — CELL0 is byte-count-identical to 0.1.5's `STRIP_TEMPLATE=1476`
+(template unchanged), CELL1=CELL3 are the same boots icon, CELL2 the shard. Bands on the
+select-18 frame: **`RIGHT_TEXT=0 LEFT_TEXT=0`**. Counterfactual `SELFTEST=1`
+(`e2e-selftest-0.1.6.log`) asserts cells 1–3 empty and ends **FAIL + EXIT:1** at
+`FAIL: SELFTEST: strip cells 1-3 are occupied…`. Both screenshots opened with `read` agree
+with the parse: at select 1 the strip shows the bolt template icon, a chainmail-boots pair, a
+purple amethyst shard and the boots pair again; at select 18 the wild template icon with the
+same three representatives. Gates: `check-e2e-logs.py smithingtemplateviewer --strict` →
+`logs=14 ok=14`, exit 0; `check-slice.py smithingtemplateviewer --strict` → exit 0.
+
+Changelog 0.1.6: draw a representative icon in each tag strip cell (first sorted concrete
+member of the loaded ingredient: trimmable_armor → chainmail_boots, trim_materials →
+amethyst_shard, result → chainmail_boots); template cell and `ctl ui` labels unchanged;
+catalogue behaviour unchanged (`recipes=18`, `decal=unknown`).
+
+## 19. Next slice
+
+**Family:** re-verify the carried sub-gap `blocked(trim-pattern-registry-value)` — gate first
+on any mod-facing read that resolves a `RecipeTrimPattern::Reference` to its registry value
+(description/decal) at this pin, replacing the `decal=unknown` fallback if one exists.
+
+**Exact gap line:** §18/changelog "catalogue behaviour unchanged (`recipes=18`,
+`decal=unknown`)" and §13's measured verdict that no read resolves a `Reference` pattern's
+registry value (`registry_entry` carries identifiers only; `datapack_read` refuses vanilla
+registries).
+
+**Why it fits the tier:** still `client-ui`/`client` — if a value read exists it feeds the same
+pure `detail_pane_loaded` rule and the same parsed `ctl ui` label; if it does not, the slice is
+an evidence-only re-verification that keeps the 0.1.6 legs green with no package change (per
+the blocked-slice re-check rule).
+
+**In-game assertion (concrete):** at `select 1` (bolt) the `ctl ui` detail label must parse
+`decal=<bool>` with the bolt pattern's actual 26.3 `trim_pattern/bolt.json` value instead of
+`decal=unknown`, the strip bands stay 0 and `ctl ui` labels otherwise unchanged; a
+`SELFTEST=1` leg asserting `decal=unknown` must end `EXIT:1`. If the gate finds no surface,
+report `blocked(<symbol>)` with the citations and ship no version.

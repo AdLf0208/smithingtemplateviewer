@@ -217,6 +217,46 @@ pub const fn icon_cell(strip: [f32; 4], index: usize) -> Option<[f32; 4]> {
     ])
 }
 
+/// The concrete item id a strip cell draws for one slot: a tag slot
+/// (`#minecraft:trimmable_armor`) draws its representative member — the first
+/// sorted concrete member of the injected membership list — a concrete slot
+/// draws itself, and an empty or unknown tag (no concrete members) draws
+/// nothing. Membership comes from the loaded recipe's `Ingredient`
+/// (`items`/`order`, expanded at load), never from an embedded table.
+#[must_use]
+pub fn representative_id(label: &str, members: &[String]) -> Option<String> {
+    if label.is_empty() {
+        return None;
+    }
+    if !label.starts_with('#') {
+        return Some(label.to_owned());
+    }
+    members
+        .iter()
+        .filter(|member| !member.is_empty() && !member.starts_with('#'))
+        .min()
+        .cloned()
+}
+
+/// The four strip-cell ids for one entry, in template/base/material/result
+/// order: the template represents itself, base and result share the base
+/// slot's membership (a trim's result item id is its base), and material
+/// uses its own membership. Each cell is `None` when its slot has no
+/// concrete representative, so the cell stays empty.
+#[must_use]
+pub fn icon_ids(
+    entry: &TrimEntry,
+    base_members: &[String],
+    material_members: &[String],
+) -> [Option<String>; ICON_COUNT] {
+    [
+        representative_id(&entry.template, &[]),
+        representative_id(&entry.base, base_members),
+        representative_id(&entry.material, material_members),
+        representative_id(&entry.result, base_members),
+    ]
+}
+
 /// One smithing trim recipe reduced to the five ids the viewer displays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrimEntry {
@@ -306,6 +346,12 @@ pub struct LoadedTrim {
     pub material: String,
     pub pattern: String,
     pub detail: LoadedPattern,
+    /// Concrete member ids of the loaded base ingredient (`Ingredient`
+    /// `items`/`order` at load), injected by the glue; empty for records
+    /// built without loaded membership.
+    pub base_members: Vec<String>,
+    /// Concrete member ids of the loaded material ingredient, as above.
+    pub material_members: Vec<String>,
 }
 
 impl LoadedTrim {
@@ -323,7 +369,21 @@ impl LoadedTrim {
             material: material.into(),
             pattern: pattern.into(),
             detail,
+            base_members: Vec::new(),
+            material_members: Vec::new(),
         }
+    }
+
+    /// Attaches the loaded ingredients' concrete membership lists, from
+    /// which the strip cells' representatives are chosen.
+    pub fn with_slot_members(
+        mut self,
+        base_members: Vec<String>,
+        material_members: Vec<String>,
+    ) -> Self {
+        self.base_members = base_members;
+        self.material_members = material_members;
+        self
     }
 
     /// The display record: a trim's result is the base armour with a trim
@@ -344,6 +404,7 @@ impl LoadedTrim {
 pub struct Viewer {
     entries: Vec<TrimEntry>,
     patterns: Vec<LoadedPattern>,
+    icons: Vec<[Option<String>; ICON_COUNT]>,
     selected: usize,
 }
 
@@ -361,9 +422,14 @@ impl Viewer {
             ))
         });
         entries.dedup_by(|a, b| a == b);
+        let icons = entries
+            .iter()
+            .map(|entry| icon_ids(entry, &[], &[]))
+            .collect();
         Self {
             entries,
             patterns: Vec::new(),
+            icons,
             selected: 0,
         }
     }
@@ -372,11 +438,13 @@ impl Viewer {
     /// with the same sort and de-duplication as [`Viewer::new`]; each kept
     /// row retains its loaded pattern detail.
     pub fn from_loaded(records: Vec<LoadedTrim>) -> Self {
-        let mut rows: Vec<(TrimEntry, LoadedPattern)> = records
+        let mut rows: Vec<(TrimEntry, LoadedPattern, [Option<String>; ICON_COUNT])> = records
             .into_iter()
             .map(|r| {
                 let detail = r.detail.clone();
-                (r.entry(), detail)
+                let entry = r.entry();
+                let icons = icon_ids(&entry, &r.base_members, &r.material_members);
+                (entry, detail, icons)
             })
             .collect();
         rows.sort_by(|a, b| {
@@ -396,10 +464,18 @@ impl Viewer {
                 ))
         });
         rows.dedup_by(|a, b| a.0 == b.0);
-        let (entries, patterns) = rows.into_iter().unzip();
+        let mut entries = Vec::with_capacity(rows.len());
+        let mut patterns = Vec::with_capacity(rows.len());
+        let mut icons = Vec::with_capacity(rows.len());
+        for (entry, detail, row_icons) in rows {
+            entries.push(entry);
+            patterns.push(detail);
+            icons.push(row_icons);
+        }
         Self {
             entries,
             patterns,
+            icons,
             selected: 0,
         }
     }
@@ -408,6 +484,13 @@ impl Viewer {
     /// loaded records.
     pub fn pattern_detail(&self) -> Option<&LoadedPattern> {
         self.patterns.get(self.selected_index())
+    }
+
+    /// The strip-cell icon ids of the selected row (template, base,
+    /// material, result; `None` cells stay empty), or `None` when the
+    /// viewer holds no row.
+    pub fn selected_icon_ids(&self) -> Option<&[Option<String>; ICON_COUNT]> {
+        self.icons.get(self.selected_index())
     }
 
     /// How many distinct recipes the viewer lists.
@@ -935,5 +1018,109 @@ mod tests {
         assert!(many.select(0));
         assert_eq!(many.row_window(5), (0, 5), "back to the first window");
         let _ = &mut v;
+    }
+
+    /// Tag-icons slice: a tag slot resolves to its first sorted concrete
+    /// member, whatever order the membership list arrived in — the stated
+    /// representatives for the loaded 26.3 tags.
+    #[test]
+    fn representative_picks_the_first_sorted_member_of_a_tag_slot() {
+        let armor: Vec<String> = [
+            "minecraft:leather_boots",
+            "minecraft:chainmail_leggings",
+            "#minecraft:foot_armor",
+            "minecraft:chainmail_boots",
+            "minecraft:copper_boots",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        assert_eq!(
+            representative_id("#minecraft:trimmable_armor", &armor),
+            Some("minecraft:chainmail_boots".to_owned()),
+            "first sorted concrete member wins, nested tag entries ignored"
+        );
+        let materials: Vec<String> = ["minecraft:gold_ingot", "minecraft:amethyst_shard"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        assert_eq!(
+            representative_id("#minecraft:trim_materials", &materials),
+            Some("minecraft:amethyst_shard".to_owned())
+        );
+    }
+
+    /// Tag-icons slice: a concrete slot represents itself (the template
+    /// cell is unchanged), and an empty/unknown tag leaves the cell empty.
+    #[test]
+    fn representative_keeps_concrete_slots_and_leaves_unknown_tags_empty() {
+        assert_eq!(
+            representative_id("minecraft:bolt_armor_trim_smithing_template", &[]),
+            Some("minecraft:bolt_armor_trim_smithing_template".to_owned()),
+            "the template cell draws the template itself"
+        );
+        assert_eq!(representative_id("#minecraft:missing_tag", &[]), None);
+        assert_eq!(
+            representative_id(
+                "#minecraft:nested_only",
+                &["#minecraft:foot_armor".to_owned()]
+            ),
+            None,
+            "a membership list with no concrete member resolves to nothing"
+        );
+        assert_eq!(representative_id("", &[]), None);
+    }
+
+    /// Tag-icons slice: the four cells map template/representative-base/
+    /// representative-material/result (result shares the base slot), and
+    /// the viewer's selected row carries them.
+    #[test]
+    fn icon_ids_map_all_four_cells_and_follow_the_selection() {
+        let coast = loaded_coast().with_slot_members(
+            vec![
+                "minecraft:leather_boots".to_owned(),
+                "minecraft:chainmail_boots".to_owned(),
+            ],
+            vec![
+                "minecraft:gold_ingot".to_owned(),
+                "minecraft:amethyst_shard".to_owned(),
+            ],
+        );
+        let mut v = Viewer::from_loaded(vec![loaded_wave(), coast]);
+        // example:wave sorts before minecraft:coast; its slots are concrete.
+        let wave_icons = v
+            .selected_icon_ids()
+            .expect("a selected row has icon cells")
+            .clone();
+        assert_eq!(
+            wave_icons,
+            [
+                Some("example:wave_armor_trim_smithing_template".to_owned()),
+                Some("example:wave_chestplate".to_owned()),
+                Some("minecraft:gold_ingot".to_owned()),
+                Some("example:wave_chestplate".to_owned()),
+            ],
+            "concrete slots draw themselves, result equals base"
+        );
+        assert!(v.select(1), "the coast row exists");
+        let coast_icons = v
+            .selected_icon_ids()
+            .expect("a selected row has icon cells")
+            .clone();
+        assert_eq!(
+            coast_icons,
+            [
+                Some("minecraft:coast_armor_trim_smithing_template".to_owned()),
+                Some("minecraft:chainmail_boots".to_owned()),
+                Some("minecraft:amethyst_shard".to_owned()),
+                Some("minecraft:chainmail_boots".to_owned()),
+            ],
+            "tag slots draw their stated representatives; template unchanged"
+        );
+        assert_eq!(
+            Viewer::new(vec![]).selected_icon_ids(),
+            None,
+            "an empty viewer has no icon cells"
+        );
     }
 }

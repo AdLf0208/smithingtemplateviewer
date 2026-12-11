@@ -1,5 +1,46 @@
 # Validation
 
+## 0.1.6 — representative icons for tag slots (2026-12-11)
+
+Validated on Linux against Horizon `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + horizon-mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, game 26.3, `api = "0.2"`. Every cargo step ran through
+`ports/tools/build-slot.sh` (forwarded; `BUILD_LOCAL` unset — scoped local steps: none); the game
+was built by `ports/tools/launcher-game.sh run smithingtemplateviewer --rebuild` (which leases its
+e2e leg through `build-slot.sh` internally).
+
+Representative-choice rule (stated before coding/playing): first sorted member — the
+lexicographically smallest concrete (non-`#`) member of the loaded ingredient; a concrete slot
+represents itself; an empty/unknown tag leaves the cell empty. Expected from the loaded 26.3 tag
+data: `#minecraft:trimmable_armor` (29 members, nested foot/leg/chest/head armor tags) →
+`minecraft:chainmail_boots`; `#minecraft:trim_materials` (11 members) →
+`minecraft:amethyst_shard`; result (the base tag) → `minecraft:chainmail_boots`.
+
+| Check | Command | Result |
+|---|---|---|
+| Tag-membership gate + measure | grep pin SDK `Ingredient`/`Tags`; expand prepared 26.3 tag files | Loaded `Ingredient.items`/`order` carry concrete expanded members (`item/crafting.rs:32-54`; pin `crafting/ingredient.rs:252-282` expands tags via `item_tag_order`) — PASS, no `blocked(<symbol>)`; representatives above — `tagicons-gate-measure.log` |
+| Unit tests, red | `cargo test --offline` with representative/icon-cell tests against stubs | `FAILED. 21 passed; 3 failed`, exit 101 (`tagicons-test-red.log`) |
+| Unit tests | `cargo test --offline` | **24 passed** (was 21), 0 failed, exit 0 |
+| Lints | `cargo clippy --offline --all-targets -- -D warnings` | exit 0, 0 warnings |
+| Formatting | `cargo fmt --check` | exit 0 (two multi-line calls re-wrapped to rustfmt form) |
+| Package | `rm -f Cargo.lock && cargo horizon-mod build` twice | exit 0 both, `cmp`-identical, **26,307 B**, SHA-256 `f8bd3633cacdc0d71a9dee133976b0c5a995e7ef0cad4026289d580208d99830`, 10 entries, no packed `Cargo.lock` |
+| Registry check | `cargo horizon-mod check` (`HORIZON_SDK_BASE` set) | `smithingtemplateviewer 0.1.6 (native-mod, format native-1/11cd4438…/e59da909…, for 26.3)`, exit 0 |
+| Pinned build | `cargo horizon-mod fits … --build 11cd4438…` | `11cd443  made for`, exit 0 |
+| SDK gate | `verify-sdk-package.py smithingtemplateviewer` | 1/1 |
+| In game, default | `launcher-game.sh run smithingtemplateviewer --rebuild` (`Compiling smithingtemplateviewer (1 of 1)`, `--offscreen`) | `recipes=18`, detail `name=Bolt decal=unknown`, next/Previous, `list`, `select 18`, Escape; **PASS + EXIT:0** |
+| Icon strip assertion | stdlib PNG parse in `tools/e2e.sh` on the select-1 frame: non-panel pixels per strip cell, GUI cell0 [33,206,16,16] at 20 px pitch (PNG scale 3), panel fill `(18,20,24)` | `CELL0=1476 CELL1=792 CELL2=801 CELL3=792 STRIP_OTHER_CELLS=2385` (template count byte-identical to 0.1.5's 1476; cells 1–3 carry chainmail boots / amethyst shard / chainmail boots) |
+| Band assertion | same harness, 2 px bands at GUI x=[403,405) and [21,23), y=[33,232), on the select-18 frame | `RIGHT_TEXT=0 LEFT_TEXT=0` |
+| In game, counterfactual | `SELFTEST=1 … launcher-game.sh run smithingtemplateviewer` | asserts cells 1–3 empty → `FAIL: SELFTEST: strip cells 1-3 are occupied…` + **EXIT:1** |
+| Screenshots | `ctl screenshot` (select 1 + select 18) opened with `read` | select 1: bolt template icon, chainmail-boots pair, purple amethyst shard, boots pair in the strip; select 18: wild template icon with the same three representatives — both agree with the parsed per-cell counts and `ctl ui` |
+| Log gate | `check-e2e-logs.py smithingtemplateviewer --strict` | `logs=14 ok=14 missing-exit=0 bad-exit=0`, exit 0 |
+| Slice gate | `check-slice.py smithingtemplateviewer --strict` | exit 0 (see slice report) |
+
+Evidence: `ports/_shared/evidence/smithingtemplateviewer/tagicons-*.log`, `e2e-0.1.6.log`,
+`e2e-selftest-0.1.6.log`, and
+`ports/_shared/evidence/smithingtemplateviewer-e2e/e2e-0.1.6-select1.png` /
+`e2e-0.1.6-viewer.png`.
+
+---
+
 ## 0.1.5 — item-preview icons in frame (2026-12-11)
 
 Validated on Linux against Horizon `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + horizon-mixins
