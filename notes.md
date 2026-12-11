@@ -19,7 +19,7 @@ HTTP 404 during this wave, so no registry/PR API calls were made: the package is
 `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, game 26.3, `api = "0.2"`, R9: SDK
 path dependency only, no `[workspace]`, no packed `Cargo.lock`.
 
-Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review
 
 ## 1. The artefact's family inventory (jar, not name)
 
@@ -122,6 +122,7 @@ internally consistent at this version.
 | category title `smithingviewer.category.name` | **tested** | carried `en_us`/`ja_jp`/`tr_tr` byte counts (201 B); `ctl ui` title label "Smithing Trim Viewer" |
 | selection cycle (JEI/EMI category focus + `ClickHandler`) | **tested** | unit: `next_and_prev_wrap_in_both_directions`; in game: `ctl click` on Next changes the parsed detail label from `bolt` to `coast` and `status selected=2/18` (differential) |
 | armour trim preview (`GuiGraphics` + `buttons.png`) | **tested** (0.1.1 detail pane, 0.1.2 rows, 0.1.5 icons, 0.1.6 tag icons) | `ctl ui` detail label carries `preview=<base>-><result>` and `name=<Pattern>`; the rendered frame shows the panel, both arrows and the numbered rows; from 0.1.5 the selected entry's concrete item icons draw in a strip inside the panel, and from 0.1.6 tag slots draw their representative member (first sorted concrete member of the loaded ingredient — see §18); the `buttons.png` texture sprite itself is still not carried (plain widgets instead) — a documented deviation, not a gap |
+| trim-pattern registry values for reference patterns (`RecipeTrimPattern::Reference`) | **tested** (0.1.7; was `blocked(trim-pattern-registry-value)`) | unit: `reference_pattern_resolves_its_registry_value`, `trim_pattern_resource_id_maps_a_reference_to_its_data_file`; in game: `ctl ui` detail at select 1 parses `name=Bolt decal=false` (coast/wild likewise; all 18 prepared `trim_pattern/*.json` measured `decal=false`), `SELFTEST=1` asserting `decal=unknown` ends EXIT:1; an unreadable pattern file keeps the unresolved reference (`decal=unknown`, unit-proved) |
 | full 18-row list + row selector (`ClickHandler`/category list) | **tested** (0.1.2) | unit: `list_pane_numbers_every_one_of_the_eighteen_rows`, `select_moves_to_a_row_and_refuses_one_past_the_end`; in game: `/smithingtemplateviewer list` prints 18 numbered rows, `select 18` moves the parsed label to `name=Wild`, `selected=18/18`; `SELFTEST=1` asserts a 19th row and exits 1 |
 | config (`Config`) | not ported | no mod-writable config surface at this pin; the viewer is stateless |
 | EMI plugin/category/recipe | not ported | redundant with the JEI path — both describe the same category, and neither host exists in Horizon |
@@ -669,3 +670,106 @@ the blocked-slice re-check rule).
 `decal=unknown`, the strip bands stay 0 and `ctl ui` labels otherwise unchanged; a
 `SELFTEST=1` leg asserting `decal=unknown` must end `EXIT:1`. If the gate finds no surface,
 report `blocked(<symbol>)` with the citations and ship no version.
+
+## 20. Slice 0.1.7 — trim-pattern registry values resolved via `resource()` (2026-12-11, pin `11cd443`)
+
+**Gate — PASS (measured before any code; `trimregistry-gate.log`). A surface exists**, so
+`blocked(trim-pattern-registry-value)` (§13) closes. Per-candidate verdicts:
+
+1. *Pattern type* — `Reference(String)` carries no value; only `Inline` has
+   `asset_id`/`description`/`decal` (`sdk …/item/recipe_rule.rs:106-122`; surface
+   `:173670-173725`). No read here.
+2. *Recipe-load conversion* — no enrichment: pin `api_values.rs:550-567` maps
+   Reference→Reference; pin parse `stations.rs:719-732` keeps string patterns named.
+   The game resolves named holders internally (`stations.rs:1069`); mods never see it.
+3. *`registry_entry`/`registry_entries`* — identifiers only (`host/keys.rs:29-38`;
+   `content/registry_entry.rs:8-13`: `registry` + `id`). The 0.1.3 route still binds.
+4. *Datapack-registry reads* — mod-declared only (`host/levels.rs:125-157`);
+   declaration refused for vanilla/other namespaces and client-only packages
+   (`parts/datapack_registries.rs:38-56`). The 0.1.3 route still binds.
+5. *Tags-analogous services* — none for patterns: `Tags` is block/item/fluid
+   membership (`world/tags.rs:24-107`); pin-internal
+   `DisplayResources::trim_pattern -> bool` (`recipe_book/mod_index.rs:21`) is not
+   in the mod_api surface and answers existence only.
+6. *Pin-internal `TrimRegistry`* (`horizon-client-render/src/trims.rs:166-202`) —
+   stores only the `asset_id` string per pattern, no decal/description; internal
+   crate, zero SDK surface hits. Not callable by mods.
+7. **`Host::resource(PackType::ServerData, id)` — PRESENT.** `host/resources.rs:8-20`:
+   the winning bytes of server data, `PublishedResources` access (same level as
+   `recipes_of_type`), "`minecraft:vanilla` kept unless disabled"; surface
+   `trait:prelude::ResourcesHost` (`surface.json:80741-80744`), Host bounds include
+   it (`:71249`), `ClientHost` bounds `Host` (`:59212`). Pin impl
+   `native_resources.rs:13-37` reads `data/<namespace>/<path>` from the game's own
+   data source first (its test at `:89-97` reads a vanilla file the same way). The
+   prepared `data/minecraft/trim_pattern/bolt.json` carries `decal:false` — so
+   `resource(ServerData, "minecraft:trim_pattern/bolt.json")` resolves a reference.
+
+**Resolution rule (stated before coding/playing).** At load, a `Reference(id)` is
+resolved through that read: `trim_pattern_resource_id` maps the id to
+`<namespace>:trim_pattern/<path>.json`; the file's `decal` (required) and
+`description` attach via `LoadedPattern::with_registry_value`. Any
+missing/unreadable/unparseable/decal-less file keeps the bare reference
+(`decal=unknown`) — never an invented flag. Inline patterns are unchanged. All 18
+prepared vanilla pattern files measure `decal=false`.
+
+**TDD red first (pure `runtime`; 2 new tests failed against stubs, 24 passed,
+exit 101, `trimregistry-test-red.log`).** `reference_pattern_resolves_its_registry_value`
+(bolt decal=false in the pane, inline wave unchanged),
+`trim_pattern_resource_id_maps_a_reference_to_its_data_file`. Green: **26 passed**
+(was 24); clippy `-D warnings` exit 0; `cargo fmt --check` exit 0 after re-wraps —
+all through `build-slot.sh`, forwarded, `BUILD_LOCAL` unset, no scoped local step.
+
+**Glue.** `lib.rs::resolved_reference(host, id)` performs the `resource()` read and
+JSON extraction; `loaded_pattern(pattern, host)` resolves references and passes
+inline patterns through untouched. The manifest description now says the pane reads
+loaded pattern data (inline and registry-resolved). No probe/debug drawing ships
+(the decal assertions live in `tools/e2e.sh`).
+
+**Package `smithingtemplateviewer.hmod` 0.1.7, 27,534 B**, SHA-256
+`c7acf28f0452dbc5d677083b9b6ae26cb5a5c380b8b59e85600115a4f9733bc4`, 10 entries, built
+twice `cmp`-identical with `rm -f Cargo.lock` first (no packed lock); `check` and
+`fits --build 11cd443…` exit 0; `verify-sdk-package.py` 1/1.
+
+**In game** (launcher-built, `Compiling smithingtemplateviewer (1 of 1)`, `--offscreen`):
+default leg **PASS + EXIT:0** (`e2e-0.1.7.log`) — `recipes=18`; select-1 detail
+`…name=Bolt decal=false` in `ctl ui` (not `unknown`), next → coast `decal=false`,
+Previous restores bolt, `list`, `select 18` → wild `decal=false`, Escape. Strip on
+the select-1 frame byte-identical to 0.1.6 (`CELL0=1476 CELL1=792 CELL2=801
+CELL3=792`); bands on the select-18 frame **`RIGHT_TEXT=0 LEFT_TEXT=0`**.
+Counterfactual `SELFTEST=1` (`e2e-selftest-0.1.7.log`) asserts the bolt detail still
+reports `decal=unknown` and ends **FAIL + EXIT:1**. Both screenshots opened with
+`read` agree with the parse: the detail ends `name=Bolt decal=false` (wild likewise),
+status `recipes=18`, rows and the four-icon strip inside the panel; vision and
+parsed pixels agree, no disagreement. Gates: `check-e2e-logs.py
+smithingtemplateviewer --strict` and `check-slice.py smithingtemplateviewer
+--strict` exit 0 (slice report).
+
+Changelog 0.1.7: reference trim patterns resolve their registry value at load via
+`Host::resource(ServerData, "<ns>:trim_pattern/<path>.json")` — bolt/coast/wild now
+report their actual `decal=false` instead of `decal=unknown`; inline patterns and
+all other labels unchanged; an unreadable pattern file still reports
+`decal=unknown`.
+
+## 21. Next slice
+
+**Family:** in-game proof for mod-added trim recipes with inline patterns — the
+load path has read mod-added `SmithingTrim` rules since 0.1.3 and unit tests carry
+an example inline wave, but every in-game leg so far saw only vanilla reference
+patterns, so the inline path (unchanged by 0.1.7's resolution) is unproved in game.
+
+**Exact gap line:** §7 "mod-added trim recipes (no vanilla recipe readback at this
+pin)" — the readback half is stale (0.1.3 reads the live table), but no game leg
+has loaded a mod-added recipe: gate first on a scratch content package
+(`example:wave` smithing-trim recipe with an inline pattern object, `decal:true`)
+loading through the launcher dev-mod path beside this package.
+
+**Why it fits the tier:** still `client-ui`/`client` — the same `recipes_of_type`
+load, the same pure detail pane and parsed `ctl ui` label; no new surface, the
+content is harness-only scratch data.
+
+**In-game assertion (concrete):** with the wave content loaded, `open` parses
+`recipes=19`, selecting the wave row reads `name=Wave decal=true` in `ctl ui`
+(inline unchanged) while bolt still reads `decal=false`; a `SELFTEST=1` leg
+asserting the wave row reports `decal=false` must end `EXIT:1`. If the gate finds
+the dev-mod recipe does not enumerate, report `blocked(dev-mod-recipe-load)` with
+the citation and ship no version.

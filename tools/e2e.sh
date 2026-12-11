@@ -7,8 +7,9 @@
 #   2. status parses a real recipe count and selection index;
 #   3. ctl ui reads the mod screen's widget labels with the parsed template,
 #      base, material, pattern and result ids plus the expanded detail pane
-#      (pattern name, decal flag or unknown for a registry reference,
-#       base -> result preview from the loaded pattern);
+#      (pattern name, decal flag resolved from the pattern's
+#       trim_pattern/<path>.json data file — unknown only when that file
+#       is unreadable — base -> result preview from the loaded pattern);
 #   4. /smithingtemplateviewer next moves the parsed detail label from bolt to
 #      coast and the chat status reports pattern=minecraft:coast, then Previous
 #      restores it (a differential, so a hardcoded label cannot pass);
@@ -68,7 +69,7 @@ cleanup() {
     local status=$?
     ctl quit >/dev/null 2>&1 || true
     sleep 1
-    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.6-game.log" 2>/dev/null || true
+    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.7-game.log" 2>/dev/null || true
     rm -rf "$SCRATCH"
     echo "EXIT:$status"
 }
@@ -109,7 +110,7 @@ detail_before=$(echo "$labels" | grep -m1 '^template=.*_armor_trim_smithing_temp
 echo "  detail: $detail_before"
 has "$detail_before" "minecraft:bolt_armor_trim_smithing_template" || fail "the first detail pane is not bolt: $detail_before"
 has "$detail_before" "name=Bolt" || fail "the pattern name is missing from the detail pane: $detail_before"
-has "$detail_before" "decal=unknown" || fail "a registry-reference pattern must report decal=unknown (no registry value read at this pin): $detail_before"
+has "$detail_before" "decal=false" || fail "the bolt registry-reference pattern must resolve decal=false from its trim_pattern/bolt.json data file: $detail_before"
 has "$detail_before" "preview=#minecraft:trimmable_armor->#minecraft:trimmable_armor" \
     || fail "the base -> result preview is missing from the detail pane: $detail_before"
 echo "$labels" | grep -F 'material=#minecraft:trim_materials' >/dev/null \
@@ -134,7 +135,7 @@ has "$detail_after" "minecraft:coast_armor_trim_smithing_template" \
 [ "$detail_after" != "$detail_before" ] || fail "Next did not change the parsed detail label: $detail_after"
 echo "  now: $detail_after"
 has "$detail_after" "name=Coast" || fail "the coast pattern name is missing: $detail_after"
-has "$detail_after" "decal=unknown" || fail "the coast registry-reference pattern must report decal=unknown: $detail_after"
+has "$detail_after" "decal=false" || fail "the coast registry-reference pattern must resolve decal=false from its trim_pattern/coast.json data file: $detail_after"
 
 say "Previous restores the parsed detail label"
 prev_id=$(ctl ui | jq -r '.widgets[] | select(.label == "< Previous") | .id' | head -1)
@@ -156,7 +157,7 @@ detail_back=$(ui_labels | grep -m1 '^template=' || true)
 # minecraft:amethyst_shard, cell 3 result = minecraft:chainmail_boots.
 # A strip pixel is any decoded pixel != the opaque panel fill (18,20,24).
 say "select-1 screenshot: bolt template + tag-representative icons in the strip"
-SHOT1=$EV/e2e-0.1.6-select1.png
+SHOT1=$EV/e2e-0.1.7-select1.png
 mkdir -p "$(dirname "$SHOT1")"
 ctl wait 240 >/dev/null
 ctl screenshot "$SHOT1" >/dev/null || fail "ctl screenshot did not write the select-1 frame"
@@ -254,11 +255,11 @@ row18=$(ui_labels | grep -m1 '^template=.*_armor_trim_smithing_template' || true
 has "$row18" "minecraft:wild_armor_trim_smithing_template" \
     || fail "the parsed detail label did not move to row 18: $row18"
 has "$row18" "name=Wild" || fail "the wild pattern name is missing: $row18"
-has "$row18" "decal=unknown" || fail "the wild registry-reference pattern must report decal=unknown: $row18"
+has "$row18" "decal=false" || fail "the wild registry-reference pattern must resolve decal=false from its trim_pattern/wild.json data file: $row18"
 echo "  row18: $row18"
 
 say "ctl screenshot of the mod-owned viewer (layout slice 0.1.4, icons 0.1.5-0.1.6)"
-SHOT=${SHOT:-$EV/e2e-0.1.6-viewer.png}
+SHOT=${SHOT:-$EV/e2e-0.1.7-viewer.png}
 mkdir -p "$(dirname "$SHOT")"
 # Hide the HUD (chat history and the tutorial overlay) so the band assertion
 # below measures the panel's own drawing, not HUD text outside the panel.
@@ -343,6 +344,9 @@ left_text=$(echo "$band_counts" | sed -n 's/.*LEFT_TEXT=\([0-9]*\).*/\1/p')
 [ -n "$right_text" ] && [ -n "$left_text" ] || fail "band counts missing: $band_counts"
 
 if [ "$SELFTEST" = 1 ]; then
+    say "SELFTEST: assert the bolt detail still reports decal=unknown — this must fail"
+    has "$detail_before" "decal=unknown" \
+        || fail "SELFTEST: the bolt detail no longer reports decal=unknown, so the decal assertion can fail (detail: $detail_before)"
     say "SELFTEST: assert strip cells 1-3 ARE empty — this must fail"
     [ "$other_count" -eq 0 ] \
         || fail "SELFTEST: strip cells 1-3 are occupied, so the tag-icon assertion can fail (STRIP_OTHER_CELLS=$other_count CELL1=$cell1_count CELL2=$cell2_count CELL3=$cell3_count)"
@@ -369,4 +373,4 @@ say "Escape closes the mod screen"
 ctl key esc tap >/dev/null; ctl wait 2 >/dev/null
 [ "$(screen_now)" = playing ] || fail "Escape did not close the mod screen (screen=$(screen_now))"
 
-echo "PASS: the smithingtemplateviewer package loads the vanilla smithing_trim catalogue at runtime into a mod-owned screen, parses every template/base/material/pattern/result id and the expanded detail pane (pattern name, decal flag or unknown, base -> result preview) through ctl ui, moves the parsed label from bolt to coast with /smithingtemplateviewer next and a parsed chat status, restores it on Previous, draws the bolt template icon plus the base/material/result tag representatives (chainmail_boots/amethyst_shard/chainmail_boots) in the inside-panel strip at select 1 with both outside bands still 0, and closes on Escape"
+echo "PASS: the smithingtemplateviewer package loads the vanilla smithing_trim catalogue at runtime into a mod-owned screen, parses every template/base/material/pattern/result id and the expanded detail pane (pattern name, decal flag resolved from the trim_pattern data files — bolt/coast/wild decal=false — base -> result preview) through ctl ui, moves the parsed label from bolt to coast with /smithingtemplateviewer next and a parsed chat status, restores it on Previous, draws the bolt template icon plus the base/material/result tag representatives (chainmail_boots/amethyst_shard/chainmail_boots) in the inside-panel strip at select 1 with both outside bands still 0, and closes on Escape"

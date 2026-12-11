@@ -32,10 +32,23 @@ fn capitalized_tail(id: &str) -> String {
     }
 }
 
+/// The `ServerData` resource name of a trim pattern's registry-value file:
+/// a reference id's namespace and path under its `trim_pattern/` folder
+/// (`minecraft:bolt` reads `minecraft:trim_pattern/bolt.json`). An id with
+/// no namespace or no path names no file.
+#[must_use]
+pub fn trim_pattern_resource_id(pattern_id: &str) -> Option<String> {
+    let (namespace, path) = pattern_id.split_once(':')?;
+    if namespace.is_empty() || path.is_empty() {
+        return None;
+    }
+    Some(format!("{namespace}:trim_pattern/{path}.json"))
+}
+
 /// The expanded detail pane over a loaded pattern: every parsed id, the
 /// base -> result preview, the pattern name and the decal flag when the
-/// loaded data carries one (`unknown` for a bare registry reference, whose
-/// registry value the pin does not expose to mods).
+/// loaded data carries one (`unknown` for a registry reference whose
+/// registry file was not readable at load).
 #[must_use]
 pub fn detail_pane_loaded(entry: &TrimEntry, detail: &LoadedPattern) -> String {
     let decal = match detail.decal {
@@ -292,9 +305,11 @@ impl TrimEntry {
 }
 
 /// A trim pattern as loaded from the player's game data: either the inline
-/// definition a recipe carries, or a registry reference whose name derives
-/// from its id. `decal` is `None` for a registry reference — the pin exposes
-/// no registry-value read for `minecraft:trim_pattern` (see notes §13).
+/// definition a recipe carries, or a registry reference. A reference the
+/// glue resolved through its registry file (`with_registry_value`, the
+/// winning `trim_pattern/<path>.json` data) carries that file's description
+/// and decal; an unresolved reference derives its name from its id and
+/// keeps `decal` `None` (`decal=unknown` in the pane).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedPattern {
     pub asset_id: String,
@@ -310,6 +325,14 @@ impl LoadedPattern {
             description: String::new(),
             decal: None,
         }
+    }
+
+    /// Attaches a registry value read for a reference pattern (its
+    /// description in JSON data form and its decal flag).
+    pub fn with_registry_value(mut self, description: impl Into<String>, decal: bool) -> Self {
+        self.description = description.into();
+        self.decal = Some(decal);
+        self
     }
 
     /// An inline pattern definition (`RecipeTrimPattern::Inline`).
@@ -827,6 +850,59 @@ mod tests {
             pane.contains("decal=unknown"),
             "a registry reference has no readable decal: {pane}"
         );
+    }
+
+    /// Trim-registry slice: a reference pattern resolved from its registry
+    /// value (the loaded bolt file: description translate key, decal false)
+    /// reports that decal instead of unknown, keeps its id, and names
+    /// itself from the description; an inline pattern is unchanged.
+    #[test]
+    fn reference_pattern_resolves_its_registry_value() {
+        let bolt_detail = LoadedPattern::reference("minecraft:bolt")
+            .with_registry_value("{\"translate\":\"trim_pattern.minecraft.bolt\"}", false);
+        assert_eq!(bolt_detail.asset_id, "minecraft:bolt");
+        assert_eq!(
+            bolt_detail.decal,
+            Some(false),
+            "the loaded decal flows through"
+        );
+        assert_eq!(bolt_detail.name(), "Bolt");
+        let bolt = LoadedTrim::new(
+            "minecraft:bolt_armor_trim_smithing_template",
+            "#minecraft:trimmable_armor",
+            "#minecraft:trim_materials",
+            "minecraft:bolt",
+            bolt_detail,
+        );
+        let pane = detail_pane_loaded(&bolt.entry(), &bolt.detail);
+        assert!(pane.contains("name=Bolt decal=false"), "pane: {pane}");
+        assert!(!pane.contains("decal=unknown"), "pane: {pane}");
+        let wave = loaded_wave();
+        let pane = detail_pane_loaded(&wave.entry(), &wave.detail);
+        assert!(pane.contains("name=Wave"), "pane: {pane}");
+        assert!(
+            pane.contains("decal=true"),
+            "inline patterns are unchanged: {pane}"
+        );
+    }
+
+    /// Trim-registry slice: a reference id maps to its `trim_pattern/`
+    /// data-file resource name; an id with no namespace or path maps to
+    /// nothing (the glue then keeps the unresolved reference).
+    #[test]
+    fn trim_pattern_resource_id_maps_a_reference_to_its_data_file() {
+        assert_eq!(
+            trim_pattern_resource_id("minecraft:bolt").as_deref(),
+            Some("minecraft:trim_pattern/bolt.json")
+        );
+        assert_eq!(
+            trim_pattern_resource_id("example:foo/bar").as_deref(),
+            Some("example:trim_pattern/foo/bar.json")
+        );
+        assert_eq!(trim_pattern_resource_id(""), None);
+        assert_eq!(trim_pattern_resource_id("bolt"), None, "no namespace");
+        assert_eq!(trim_pattern_resource_id("minecraft:"), None, "no path");
+        assert_eq!(trim_pattern_resource_id(":bolt"), None, "empty namespace");
     }
 
     /// A fixed 6 px per character measure stands in for the game's font:

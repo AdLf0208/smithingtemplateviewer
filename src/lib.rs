@@ -13,7 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use mod_api::client::widgets::{Button, Outcome, WidgetId, Widgets};
 use mod_api::{
-    self, ClientHost, CommandEvent, Flow, Hooks, Identifier, Ingredient, RecipeRule,
+    self, ClientHost, CommandEvent, Flow, Hooks, Identifier, Ingredient, PackType, RecipeRule,
     RecipeTrimPattern, ScreenClosingEvent, ScreenKeyPressedPreEvent,
     ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent,
     Tag, Text,
@@ -67,13 +67,46 @@ fn description_json(description: &Tag) -> String {
     }
 }
 
+/// A registry reference resolved through its registry file: the winning
+/// `trim_pattern/<path>.json` data-stack bytes (`Host::resource`, the same
+/// read `ResourceManager.getResource` answers for server data) carry the
+/// pattern's description and decal. Any unreadable, unparseable or
+/// decal-less file leaves the bare reference, whose pane reports
+/// `decal=unknown` rather than inventing a flag.
+fn resolved_reference(host: &dyn ClientHost, id: &str) -> runtime::LoadedPattern {
+    let fallback = runtime::LoadedPattern::reference(id.to_owned());
+    let Some(resource_id) = runtime::trim_pattern_resource_id(id) else {
+        return fallback;
+    };
+    let Some(identifier) = Identifier::parse(&resource_id).ok() else {
+        return fallback;
+    };
+    let Some(bytes) = host.resource(PackType::ServerData, &identifier) else {
+        return fallback;
+    };
+    let Ok(value) = mod_api::serde_json::from_slice::<mod_api::serde_json::Value>(&bytes) else {
+        return fallback;
+    };
+    let Some(decal) = value
+        .get("decal")
+        .and_then(mod_api::serde_json::Value::as_bool)
+    else {
+        return fallback;
+    };
+    let description = value
+        .get("description")
+        .map(mod_api::serde_json::Value::to_string)
+        .unwrap_or_default();
+    fallback.with_registry_value(description, decal)
+}
+
 /// A loaded recipe's trim pattern as a pure record: an inline definition
 /// carries its asset id, description and decal from the recipe; a registry
-/// reference carries only its id (the pin exposes no trim-pattern registry
-/// value read — see notes §13).
-fn loaded_pattern(pattern: &RecipeTrimPattern) -> runtime::LoadedPattern {
+/// reference is resolved through its registry file when one is readable
+/// (see notes §20), else it carries only its id.
+fn loaded_pattern(pattern: &RecipeTrimPattern, host: &dyn ClientHost) -> runtime::LoadedPattern {
     match pattern {
-        RecipeTrimPattern::Reference(id) => runtime::LoadedPattern::reference(id.clone()),
+        RecipeTrimPattern::Reference(id) => resolved_reference(host, id),
         RecipeTrimPattern::Inline {
             asset_id,
             description,
@@ -176,7 +209,7 @@ impl Mod {
             else {
                 continue;
             };
-            let detail = loaded_pattern(pattern);
+            let detail = loaded_pattern(pattern, host);
             records.push(
                 runtime::LoadedTrim::new(
                     slot_label(&recipe.json, "template", template),

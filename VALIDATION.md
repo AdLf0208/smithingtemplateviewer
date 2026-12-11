@@ -1,5 +1,44 @@
 # Validation
 
+## 0.1.7 — trim-pattern registry values resolved via `resource()` (2026-12-11)
+
+Validated on Linux against Horizon `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + horizon-mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, game 26.3, `api = "0.2"`. Every cargo step ran through
+`ports/tools/build-slot.sh` (forwarded; `BUILD_LOCAL` unset — scoped local steps: none); the game
+was built by `ports/tools/launcher-game.sh run smithingtemplateviewer --rebuild` (which leases its
+e2e leg through `build-slot.sh` internally).
+
+Resolution rule (stated before coding/playing): a `Reference` pattern resolves through the winning
+`trim_pattern/<path>.json` server-data file (`Host::resource`); its `decal` and `description`
+attach, inline patterns are unchanged, and any unreadable/decal-less file keeps `decal=unknown`.
+All 18 prepared vanilla pattern files measure `decal=false` (the harness asserts bolt/coast/wild).
+
+| Check | Command | Result |
+|---|---|---|
+| Trim-registry gate | grep SDK surface/api-source + pin crates per candidate handle | `Host::resource(ServerData,…)` PRESENT (`host/resources.rs:8-20`; pin impl `native_resources.rs:13-37` reads the game's own data); `registry_entry` identifiers-only and datapack reads mod-declared-only still bind — `trimregistry-gate.log` |
+| Unit tests, red | `cargo test --offline` with resolution tests against stubs | `FAILED. 24 passed; 2 failed`, exit 101 (`trimregistry-test-red.log`) |
+| Unit tests | `cargo test --offline` | **26 passed** (was 24), 0 failed, exit 0 |
+| Lints | `cargo clippy --offline --all-targets -- -D warnings` | exit 0, 0 warnings |
+| Formatting | `cargo fmt --check` | exit 0 (four re-wraps applied locally, re-checked green) |
+| Package | `rm -f Cargo.lock && cargo horizon-mod build` twice | exit 0 both, `cmp`-identical, **27,534 B**, SHA-256 `c7acf28f0452dbc5d677083b9b6ae26cb5a5c380b8b59e85600115a4f9733bc4`, 10 entries, no packed `Cargo.lock` |
+| Registry check | `cargo horizon-mod check` (`HORIZON_SDK_BASE` set) | `smithingtemplateviewer 0.1.7 (native-mod, format native-1/11cd4438…/e59da909…, for 26.3)`, exit 0 |
+| Pinned build | `cargo horizon-mod fits … --build 11cd4438…` | `11cd443  made for`, exit 0 |
+| SDK gate | `verify-sdk-package.py smithingtemplateviewer` | 1/1 |
+| In game, default | `launcher-game.sh run smithingtemplateviewer --rebuild` (`Compiling smithingtemplateviewer (1 of 1)`, `--offscreen`) | `recipes=18`, select-1 detail `name=Bolt decal=false`, next/Previous, `list`, `select 18` → `name=Wild decal=false`, Escape; **PASS + EXIT:0** |
+| Icon strip assertion | stdlib PNG parse in `tools/e2e.sh` on the select-1 frame | `CELL0=1476 CELL1=792 CELL2=801 CELL3=792` (byte-identical to 0.1.6 — strip unchanged) |
+| Band assertion | same harness, 2 px bands at GUI x=[403,405) and [21,23), y=[33,232), on the select-18 frame | `RIGHT_TEXT=0 LEFT_TEXT=0` |
+| In game, counterfactual | `SELFTEST=1 … launcher-game.sh run smithingtemplateviewer` | asserts bolt detail still `decal=unknown` → `FAIL: SELFTEST: the bolt detail no longer reports decal=unknown…` + **EXIT:1** |
+| Screenshots | `ctl screenshot` (select 1 + select 18) opened with `read` | select 1 detail ends `name=Bolt decal=false`, strip bolt/boots/shard/boots; select 18 `name=Wild decal=false` — both agree with the parsed counts and `ctl ui` |
+| Log gate | `check-e2e-logs.py smithingtemplateviewer --strict` | exit 0 (see slice report) |
+| Slice gate | `check-slice.py smithingtemplateviewer --strict` | exit 0 (see slice report) |
+
+Evidence: `ports/_shared/evidence/smithingtemplateviewer/trimregistry-*.log`, `e2e-0.1.7.log`,
+`e2e-selftest-0.1.7.log`, and
+`ports/_shared/evidence/smithingtemplateviewer-e2e/e2e-0.1.7-select1.png` /
+`e2e-0.1.7-viewer.png`.
+
+---
+
 ## 0.1.6 — representative icons for tag slots (2026-12-11)
 
 Validated on Linux against Horizon `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + horizon-mixins
