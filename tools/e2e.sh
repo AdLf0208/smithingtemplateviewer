@@ -68,7 +68,7 @@ cleanup() {
     local status=$?
     ctl quit >/dev/null 2>&1 || true
     sleep 1
-    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.3-game.log" 2>/dev/null || true
+    cp "$SCRATCH/game/logs/latest.log" "$EV/e2e-0.1.4-game.log" 2>/dev/null || true
     rm -rf "$SCRATCH"
     echo "EXIT:$status"
 }
@@ -160,16 +160,98 @@ row18=$(ui_labels | grep -m1 '^template=.*_armor_trim_smithing_template' || true
 has "$row18" "minecraft:wild_armor_trim_smithing_template" \
     || fail "the parsed detail label did not move to row 18: $row18"
 has "$row18" "name=Wild" || fail "the wild pattern name is missing: $row18"
+has "$row18" "decal=unknown" || fail "the wild registry-reference pattern must report decal=unknown: $row18"
 echo "  row18: $row18"
 
-say "ctl screenshot of the mod-owned viewer"
-SHOT=${SHOT:-$EV/e2e-0.1.3-viewer.png}
+say "ctl screenshot of the mod-owned viewer (layout slice 0.1.4)"
+SHOT=${SHOT:-$EV/e2e-0.1.4-viewer.png}
 mkdir -p "$(dirname "$SHOT")"
+# Hide the HUD (chat history and the tutorial overlay) so the band assertion
+# below measures the panel's own drawing, not HUD text outside the panel.
+# F1 did not hide the chat while the mod screen is open (measured 0.1.4
+# first leg), so also let the chat fade out: vanilla chat fades after 10 s
+# (200 ticks); wait 240 ticks with no new commands in between.
+ctl key f1 tap >/dev/null 2>&1 || ctl key key.keyboard.f1 tap >/dev/null 2>&1 || true
+ctl wait 240 >/dev/null
 ctl screenshot "$SHOT" >/dev/null || fail "ctl screenshot did not write a frame"
 [ -s "$SHOT" ] || fail "the screenshot file is empty"
 echo "  screenshot: $SHOT ($(stat -c%s "$SHOT") bytes)"
 
+say "parsed PNG band assertion: no text-coloured pixel in the 2 px bands beside the panel"
+# Panel geometry (GUI px, 427x240 offscreen): x=23..403 (380 wide, centred),
+# y=8..232. Bands: right = [403,405) GUI x, left = [21,23) GUI x, both over
+# y=33..232 GUI (below the title/tactical overlay zone). A text pixel is
+# near-white/muted (min channel >=165, spread <=32) or the active-row green.
+# Decoded with the stdlib only (zlib PNG unfilter), no PIL on the runner.
+band_counts=$(python3 - "$SHOT" <<'PYEOF'
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+pos = 8
+idat = b""
+w = h = depth = ctype = None
+while pos < len(data):
+    ln, kind = struct.unpack(">I4s", data[pos:pos+8])
+    chunk = data[pos+8:pos+8+ln]
+    if kind == b"IHDR":
+        w, h, depth, ctype = struct.unpack(">IIBB", chunk[:10])
+    elif kind == b"IDAT":
+        idat += chunk
+    elif kind == b"IEND":
+        break
+    pos += 12 + ln
+assert depth == 8 and ctype in (2, 6), f"unsupported PNG depth={depth} type={ctype}"
+bpp = 4 if ctype == 6 else 3
+raw = zlib.decompress(idat)
+stride = w * bpp
+rows = []
+prev = bytearray(stride)
+off = 0
+for _y in range(h):
+    f = raw[off]; off += 1
+    line = bytearray(raw[off:off+stride]); off += stride
+    if f == 1:
+        for i in range(bpp, stride): line[i] = (line[i] + line[i-bpp]) & 0xFF
+    elif f == 2:
+        for i in range(stride): line[i] = (line[i] + prev[i]) & 0xFF
+    elif f == 3:
+        for i in range(stride):
+            a = line[i-bpp] if i >= bpp else 0
+            line[i] = (line[i] + ((a + prev[i]) >> 1)) & 0xFF
+    elif f == 4:
+        for i in range(stride):
+            a = line[i-bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i-bpp] if i >= bpp else 0
+            p = a + b - c
+            pa, pb, pc = abs(p-a), abs(p-b), abs(p-c)
+            pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+            line[i] = (line[i] + pr) & 0xFF
+    rows.append(bytes(line))
+    prev = line
+def text_pixel(x, y):
+    o = x * bpp
+    r, g, b = rows[y][o], rows[y][o+1], rows[y][o+2]
+    return (min(r, g, b) >= 165 and max(r, g, b) - min(r, g, b) <= 32) or \
+           (g >= 200 and g - r >= 50 and g - b >= 50)
+sx, sy = w / 427.0, h / 240.0
+left_edge = int(23 * sx)
+right_edge = int(403 * sx)
+y0, y1 = int(33 * sy), int(232 * sy)
+left = sum(1 for y in range(y0, y1) for x in range(left_edge-2, left_edge) if text_pixel(x, y))
+right = sum(1 for y in range(y0, y1) for x in range(right_edge, right_edge+2) if text_pixel(x, y))
+print(f"png={w}x{h} panel_png_x=[{left_edge},{right_edge}) y=[{y0},{y1}) RIGHT_TEXT={right} LEFT_TEXT={left}")
+PYEOF
+) || fail "the PNG band parse failed: $band_counts"
+echo "  band: $band_counts"
+right_text=$(echo "$band_counts" | sed -n 's/.*RIGHT_TEXT=\([0-9]*\).*/\1/p')
+left_text=$(echo "$band_counts" | sed -n 's/.*LEFT_TEXT=\([0-9]*\).*/\1/p')
+[ -n "$right_text" ] && [ -n "$left_text" ] || fail "band counts missing: $band_counts"
+
 if [ "$SELFTEST" = 1 ]; then
+    say "SELFTEST: assert the band right of the panel IS occupied — this must fail"
+    [ "$right_text" -gt 0 ] \
+        || fail "SELFTEST: the right-edge band is empty, so the band assertion can fail (occupied was 0.1.3 behaviour)"
     say "SELFTEST: assert the OLD (bolt) label after next — this must fail"
     has "$detail_after" "minecraft:bolt_armor_trim_smithing_template" \
         || fail "SELFTEST: the inverted assertion is alive; the old label is gone"
@@ -177,6 +259,11 @@ if [ "$SELFTEST" = 1 ]; then
     has "$list_reply" "19/18 template=" \
         || fail "SELFTEST: row 19 does not exist, so the list assertion can fail"
 fi
+
+say "band assertion: no text pixels beside the panel (both edges asserted)"
+[ "$right_text" = 0 ] || fail "text pixels bleed right of the panel edge (RIGHT_TEXT=$right_text)"
+[ "$left_text" = 0 ] || fail "text pixels bleed left of the panel edge (LEFT_TEXT=$left_text)"
+echo "  bands clean: RIGHT_TEXT=$right_text LEFT_TEXT=$left_text (full label still in ctl ui, see row18 above)"
 
 say "Escape closes the mod screen"
 ctl key esc tap >/dev/null; ctl wait 2 >/dev/null

@@ -56,6 +56,96 @@ pub fn detail_pane_loaded(entry: &TrimEntry, detail: &LoadedPattern) -> String {
     )
 }
 
+/// Word-wraps `text` so every line measures at most `max_width` under
+/// `measure` (GUI pixels in the glue, a fixed per-character width in tests).
+/// Words are kept whole when they fit; a word wider than `max_width` is
+/// hard-broken at measured prefixes. Runs of whitespace collapse to the
+/// single spaces between words. Empty text wraps to one empty line.
+#[must_use]
+pub fn wrap_label(text: &str, max_width: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    if text.is_empty() {
+        return vec![String::new()];
+    }
+    if !max_width.is_finite() || max_width <= 0.0 {
+        return vec![text.to_owned()];
+    }
+    // Tokens that each fit: whole words, or measured chunks of a word that
+    // is wider than the panel on its own (a long id has no spaces to break at).
+    let mut tokens: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let mut rest = word;
+        while measure(rest) > max_width {
+            let at = fitting_prefix(rest, max_width, &measure);
+            tokens.push(rest[..at].to_owned());
+            rest = &rest[at..];
+        }
+        tokens.push(rest.to_owned());
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for token in tokens {
+        if let Some(line) = lines
+            .last_mut()
+            .filter(|line: &&mut String| measure(&format!("{line} {token}")) <= max_width)
+        {
+            line.push(' ');
+            line.push_str(&token);
+        } else {
+            lines.push(token);
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+/// The byte length of the longest prefix of `text` measuring at most
+/// `max_width` under `measure`, always at least one char so callers make
+/// progress even when a single glyph measures wider than the limit.
+fn fitting_prefix(text: &str, max_width: f32, measure: &impl Fn(&str) -> f32) -> usize {
+    let mut best = text.chars().next().map_or(0, char::len_utf8);
+    for (at, _) in text.char_indices().skip(1) {
+        if measure(&text[..at]) <= max_width {
+            best = at;
+        } else {
+            break;
+        }
+    }
+    // The whole string may fit even though every shorter prefix was tested.
+    if measure(text) <= max_width {
+        return text.len();
+    }
+    best
+}
+
+/// The longest prefix of `text` measuring at most `max_width` under
+/// `measure`, on a char boundary — the single-line row rule: a row is drawn
+/// clipped to the panel, never past it.
+#[must_use]
+pub fn clip_label(text: &str, max_width: f32, measure: impl Fn(&str) -> f32) -> String {
+    if !max_width.is_finite() || max_width <= 0.0 {
+        return String::new();
+    }
+    if measure(text) <= max_width {
+        return text.to_owned();
+    }
+    text[..fitting_prefix(text, max_width, &measure)].to_owned()
+}
+
+/// The first row of the visible window when `selected` of `total` rows must
+/// stay on screen inside `visible` rows: the window only starts scrolling
+/// once the selection passes its last row, and it clamps so the window
+/// never starts before the first row or past the last full window.
+#[must_use]
+pub const fn scroll_offset(selected: usize, total: usize, visible: usize) -> usize {
+    if visible == 0 || total <= visible {
+        return 0;
+    }
+    let start = selected.saturating_sub(visible - 1);
+    let last = total - visible;
+    if start > last { last } else { start }
+}
+
 /// One smithing trim recipe reduced to the five ids the viewer displays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrimEntry {
@@ -348,6 +438,14 @@ impl Viewer {
             None => format!("{}/{} -", index + 1, self.len()),
         }
     }
+
+    /// The `[start, end)` row window to draw for `visible` rows on screen:
+    /// the scroll offset above applied to the current selection.
+    pub fn row_window(&self, visible: usize) -> (usize, usize) {
+        let total = self.len();
+        let start = scroll_offset(self.selected_index(), total, visible);
+        (start, (start + visible).min(total))
+    }
 }
 
 #[cfg(test)]
@@ -575,5 +673,141 @@ mod tests {
             pane.contains("decal=unknown"),
             "a registry reference has no readable decal: {pane}"
         );
+    }
+
+    /// A fixed 6 px per character measure stands in for the game's font:
+    /// 360 GUI px of panel inner width is then exactly 60 characters.
+    fn six_px(text: &str) -> f32 {
+        text.chars().count() as f32 * 6.0
+    }
+
+    /// Layout slice: a long label wraps within the panel width, losslessly.
+    #[test]
+    fn wrap_label_keeps_every_line_within_the_panel_width() {
+        let label = "template=minecraft:wild_armor_trim_smithing_template base=#minecraft:trimmable_armor material=#minecraft:trim_materials pattern=minecraft:wild result=#minecraft:trimmable_armor preview=#minecraft:trimmable_armor->#minecraft:trimmable_armor name=Wild decal=unknown";
+        let lines = wrap_label(label, 360.0, six_px);
+        assert!(lines.len() >= 3, "the long detail label wraps: {lines:?}");
+        for line in &lines {
+            assert!(
+                six_px(line) <= 360.0,
+                "wrapped line is wider than the panel: {line:?}"
+            );
+        }
+        // The preview token alone is wider than 60 synthetic chars, so it
+        // hard-breaks; losslessness is asserted on fitting words instead.
+        let words = "template=minecraft:wild base=#minecraft:trimmable_armor material=#minecraft:trim_materials pattern=minecraft:wild result=#minecraft:trimmable_armor name=Wild decal=unknown";
+        let wrapped = wrap_label(words, 360.0, six_px);
+        for line in &wrapped {
+            assert!(
+                six_px(line) <= 360.0,
+                "wrapped line is wider than the panel: {line:?}"
+            );
+        }
+        assert_eq!(
+            wrapped.join(" "),
+            words,
+            "word wrap keeps every word, in order"
+        );
+    }
+
+    /// Layout slice: a token wider than the panel hard-breaks at measured
+    /// prefixes, and the chunks rejoin to the token.
+    #[test]
+    fn wrap_label_hard_breaks_a_token_wider_than_the_panel() {
+        let token = "x".repeat(70);
+        let lines = wrap_label(&token, 60.0, six_px);
+        assert_eq!(lines.len(), 7, "70 chars at 10 per line: {lines:?}");
+        for line in &lines {
+            assert!(six_px(line) <= 60.0, "chunk wider than the panel: {line:?}");
+        }
+        assert_eq!(lines.concat(), token, "hard breaks lose no characters");
+        assert_eq!(wrap_label("", 360.0, six_px), vec![String::new()]);
+        assert_eq!(wrap_label("short", 360.0, six_px), vec!["short".to_owned()]);
+    }
+
+    /// Layout slice: a row clips to the longest prefix fitting the panel.
+    #[test]
+    fn clip_label_returns_the_longest_fitting_prefix() {
+        let row = "18/18 template=minecraft:wild_armor_trim_smithing_template base=#minecraft:trimmable_armor";
+        let clipped = clip_label(row, 360.0, six_px);
+        assert!(
+            six_px(&clipped) <= 360.0,
+            "clipped row too wide: {clipped:?}"
+        );
+        assert!(
+            row.starts_with(&clipped),
+            "clip keeps a prefix: {clipped:?}"
+        );
+        assert_eq!(clipped.chars().count(), 60, "60 chars at 6 px is the panel");
+        assert_eq!(clip_label("fits", 360.0, six_px), "fits");
+        assert_eq!(clip_label("", 360.0, six_px), "");
+    }
+
+    /// Layout slice: the scroll offset keeps the selected row visible and
+    /// clamps at both ends of the catalogue.
+    #[test]
+    fn scroll_offset_keeps_the_selection_visible_and_clamps() {
+        for selected in 0..18 {
+            let offset = scroll_offset(selected, 18, 5);
+            assert!(
+                offset <= selected && selected < offset + 5,
+                "selected={selected} fell out of the window at offset={offset}"
+            );
+        }
+        assert_eq!(scroll_offset(0, 18, 5), 0, "clamped at the first row");
+        assert_eq!(
+            scroll_offset(4, 18, 5),
+            0,
+            "the first window does not scroll"
+        );
+        assert_eq!(
+            scroll_offset(5, 18, 5),
+            1,
+            "scrolling starts past the window"
+        );
+        assert_eq!(
+            scroll_offset(17, 18, 5),
+            13,
+            "clamped at the last full window"
+        );
+        assert_eq!(
+            scroll_offset(99, 18, 5),
+            13,
+            "past the end clamps to the end"
+        );
+        assert_eq!(scroll_offset(3, 4, 5), 0, "everything fits: no scroll");
+        assert_eq!(scroll_offset(3, 18, 0), 0, "no visible rows: no scroll");
+        assert_eq!(scroll_offset(0, 0, 5), 0, "empty catalogue: no scroll");
+        assert_eq!(scroll_offset(7, 18, 1), 7, "one visible row follows along");
+    }
+
+    /// Layout slice: the row window follows a selection to the last row.
+    #[test]
+    fn row_window_follows_the_selection_to_the_last_row() {
+        let mut v = Viewer::new(vec![a(), b()]);
+        assert_eq!(v.row_window(5), (0, 2), "a short catalogue shows every row");
+        let mut many = Viewer::from_loaded(
+            (0..18)
+                .map(|i| {
+                    LoadedTrim::new(
+                        format!("example:t{i:02}"),
+                        "example:base",
+                        "example:mat",
+                        format!("example:p{i:02}"),
+                        LoadedPattern::reference(format!("example:p{i:02}")),
+                    )
+                })
+                .collect(),
+        );
+        assert_eq!(many.row_window(5), (0, 5));
+        assert!(many.select(17));
+        assert_eq!(
+            many.row_window(5),
+            (13, 18),
+            "selecting the last row scrolls it into view"
+        );
+        assert!(many.select(0));
+        assert_eq!(many.row_window(5), (0, 5), "back to the first window");
+        let _ = &mut v;
     }
 }

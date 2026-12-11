@@ -1,5 +1,37 @@
 # Validation
 
+## 0.1.4 — panel layout: wrap/clip + scroll offset (2026-12-11)
+
+Validated on Linux against Horizon `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + horizon-mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, game 26.3, `api = "0.2"`. Every cargo step ran through
+`ports/tools/build-slot.sh` (forwarded; `BUILD_LOCAL` unset — scoped local steps: none); the game
+was built by `ports/tools/launcher-game.sh --rebuild` (bounded retries while another agent's
+native-build held the launcher lock; no step ran locally).
+
+| Check | Command | Result |
+|---|---|---|
+| Measure first | parse the 0.1.3 PNG + read panel code and pin `DrawContext` | panel 380 px verified (GUI x 23..403); right bleed at the six row lines; left fragments are wrapped chat HUD; `text_width` + `push_clip`/`pop_clip` present — `layout-measure-0.1.4.log` |
+| Unit tests, red | `cargo test --offline` with wrap/clip/scroll tests against stubs | `FAILED. 13 passed; 5 failed`, exit 101 (`layout-test-red.log`) |
+| Unit tests | `cargo test --offline` | **18 passed**, 0 failed, exit 0 |
+| Lints | `cargo clippy --offline --all-targets -- -D warnings` | exit 0, 0 warnings |
+| Formatting | `cargo fmt --check` | exit 0 |
+| Package | `rm -f Cargo.lock && cargo horizon-mod build` twice | exit 0 both, `cmp`-identical, **22,474 B**, SHA-256 `49f7957f9652e0a8fdedbd1e6ed11ac019860ada4c2f21d81a8d8ba12f2fc99c`, 10 entries, no packed `Cargo.lock` |
+| Registry check | `cargo horizon-mod check` (`HORIZON_SDK_BASE` set) | `smithingtemplateviewer 0.1.4 (native-mod, format native-1/11cd4438…/e59da909…, for 26.3)`, exit 0 |
+| Pinned build | `cargo horizon-mod fits … --build 11cd4438…` | `11cd443  made for`, exit 0 |
+| SDK gate | `verify-sdk-package.py smithingtemplateviewer` | 1/1 |
+| In game, default | `launcher-game.sh run` (`Compiling smithingtemplateviewer (1 of 1)`, `--offscreen`) | `recipes=18`, `select 18` → `selected=18/18 … pattern=minecraft:wild`, detail `name=Wild decal=unknown`, Escape closes; **PASS + EXIT:0** |
+| Band assertion | stdlib PNG parse in `tools/e2e.sh`: text-coloured pixels in the 2 px bands at GUI x=[403,405) and [21,23), y=[33,232) | `RIGHT_TEXT=0 LEFT_TEXT=0` (0.1.3 frame: 54/204 by the same definition) |
+| In game, counterfactual | `SELFTEST=1 … launcher-game.sh run` | asserts the right band is occupied → `FAIL: SELFTEST: the right-edge band is empty…` + **EXIT:1** |
+| Screenshot | `ctl screenshot` opened with `read` | opaque panel; title strip; arrows; 5-line detail ending `name=Wild decal=unknown`; 4-line status; rows `17/18`, green `18/18` clipped inside — agrees with the parsed bands and `ctl ui` |
+| Log gate | `check-e2e-logs.py smithingtemplateviewer --strict` | `logs=10 ok=10 missing-exit=0 bad-exit=0`, exit 0 |
+| Slice gate | `check-slice.py smithingtemplateviewer --strict` | exit 0 (see slice report) |
+
+Evidence: `ports/_shared/evidence/smithingtemplateviewer/layout-*.log`, `e2e-0.1.4.log`,
+`e2e-selftest-0.1.4.log`, and
+`ports/_shared/evidence/smithingtemplateviewer-e2e/e2e-0.1.4-viewer.png`.
+
+---
+
 ## 0.1.3 — reviewer fix: runtime-loaded vanilla data (2026-12-11)
 
 Validated on Linux against the pinned SDK of Horizon

@@ -74,14 +74,20 @@ fn loaded_pattern(pattern: &RecipeTrimPattern) -> runtime::LoadedPattern {
 /// GUI constants, all in GUI pixels.
 const PANEL_WIDTH: f32 = 380.0;
 const PANEL_PAD: f32 = 10.0;
+/// Usable text width inside the panel: 380 - 2*10 = 360.
+const INNER_WIDTH: f32 = PANEL_WIDTH - 2.0 * PANEL_PAD;
+const PANEL_TOP: f32 = 8.0;
+const PANEL_BOTTOM_MARGIN: f32 = 8.0;
 const TITLE_HEIGHT: f32 = 18.0;
-const ROW_HEIGHT: f32 = 22.0;
+const LINE_HEIGHT: f32 = 12.0;
+const ROW_HEIGHT: f32 = 13.0;
+const MAX_VISIBLE_ROWS: usize = 6;
 const BUTTON_WIDTH: f32 = 104.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 const BUTTON_GAP: f32 = 8.0;
-const PANEL_TOP_FRACTION: f32 = 0.12;
 
-const PANEL_COLOUR: u32 = 0xF0_12_14_18;
+/// Opaque, so the chat HUD behind the screen cannot show through the panel.
+const PANEL_COLOUR: u32 = 0xFF_12_14_18;
 const LABEL_COLOUR: u32 = 0xFF_FF_FF_FF;
 const MUTED_COLOUR: u32 = 0xFF_B8_C0_CC;
 const ACTIVE_COLOUR: u32 = 0xFF_7F_FF_7F;
@@ -408,29 +414,73 @@ impl Hooks for Mod {
         }
     }
 
-    /// The mod's own screen draws nothing by itself: the frame, the button
-    /// labels and the four item previews are painted here.
+    /// The mod's own screen draws nothing by itself: the frame, the wrapped
+    /// detail/status paragraphs, the scrolled row window and the four item
+    /// previews are painted here. Layout rules (notes §14): the panel is
+    /// 380x(h-16) GUI px centred at the top; detail/status labels wrap by
+    /// measured width to the 360 px inner width; rows are single lines
+    /// clipped to a measured prefix and scrolled so the selection stays in
+    /// the visible window; and a scissor clip over the whole frame is pushed
+    /// after the panel fill and popped at the end, so no draw from this hook
+    /// call can land outside the frame. The long-label widgets keep their
+    /// full labels for `ctl ui` and their rects track the paragraphs drawn
+    /// here. Every widget is painted through `widget_button` — the pin's
+    /// `ctl ui` lists only the widgets the last frame drew — and the
+    /// detail/status button sprites are then painted over with the panel
+    /// fill and replaced by the wrapped paragraph lines, so no scrolling
+    /// button label is ever visible.
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if !self.is_open(host) {
             return;
         }
         let pane = self.pane();
-        let (status, selected, rows, has_any) = {
+        let draw = &mut *event.draw;
+        let [width, height] = draw.size();
+        let panel_w = PANEL_WIDTH.min(width.max(0.0));
+        let frame = [
+            ((width - panel_w) / 2.0).floor().max(0.0),
+            PANEL_TOP.min(height.max(0.0)),
+            panel_w,
+            (height - PANEL_TOP - PANEL_BOTTOM_MARGIN).max(0.0),
+        ];
+        let inner_w = INNER_WIDTH.min((frame[2] - 2.0 * PANEL_PAD).max(0.0));
+        let inner_x = frame[0] + PANEL_PAD;
+
+        // Measure first (the state lock is free here): wrapping decides how
+        // many rows fit, and the row window follows the selection.
+        let detail_lines = runtime::wrap_label(&pane, inner_w, |s| draw.text_width(s));
+        let (status, selected_index, selected, has_any) = {
             let state = self.state();
             (
                 state.viewer.status_line(),
+                state.viewer.selected_index(),
                 state.viewer.selected().cloned(),
-                (0..state.viewer.len().min(6))
-                    .map(|i| state.viewer.row(i))
-                    .collect::<Vec<String>>(),
                 !state.viewer.is_empty(),
             )
         };
+        let status_lines = runtime::wrap_label(&status, inner_w, |s| draw.text_width(s));
+        let mut cursor = frame[1] + PANEL_PAD + TITLE_HEIGHT + 6.0 + BUTTON_HEIGHT + 6.0;
+        cursor += detail_lines.len() as f32 * LINE_HEIGHT + 4.0;
+        cursor += status_lines.len() as f32 * LINE_HEIGHT + 6.0;
+        let rows_bottom = frame[1] + frame[3] - PANEL_PAD;
+        let visible =
+            (((rows_bottom - cursor) / ROW_HEIGHT).floor().max(0.0) as usize).min(MAX_VISIBLE_ROWS);
+        let (row_start, _row_end, rows) = {
+            let state = self.state();
+            let (start, end) = state.viewer.row_window(visible);
+            (
+                start,
+                end,
+                (start..end)
+                    .map(|i| state.viewer.row(i))
+                    .collect::<Vec<String>>(),
+            )
+        };
+
         let mut guard = self.state();
         let Some(screen) = guard.screen.as_mut() else {
             return;
         };
-
         let Screen {
             widgets,
             title,
@@ -439,77 +489,114 @@ impl Hooks for Mod {
             prev,
             next,
         } = screen;
-        let draw = &mut *event.draw;
-        let [width, height] = draw.size();
-        let rows_shown = rows.len().max(1);
-        let frame = [
-            ((width - PANEL_WIDTH) / 2.0).floor().max(0.0),
-            (height * PANEL_TOP_FRACTION).floor().max(0.0),
-            PANEL_WIDTH,
-            PANEL_PAD * 2.0 + TITLE_HEIGHT + BUTTON_HEIGHT * 3.0 + rows_shown as f32 * ROW_HEIGHT,
-        ];
-        draw.fill(frame, PANEL_COLOUR);
 
-        let button_y = frame[1] + PANEL_PAD + TITLE_HEIGHT;
+        draw.fill(frame, PANEL_COLOUR);
+        if draw.push_clip(frame).is_err() {
+            return;
+        }
+
+        let mut y = frame[1] + PANEL_PAD;
+        let title_rect = [inner_x, y, inner_w, TITLE_HEIGHT];
+        if let Some(button) = widgets.button_mut(*title) {
+            button.rect = title_rect;
+        }
+        // Drawn through widget_button like every button on this screen: the
+        // pin's `ctl ui` lists the widgets the last frame drew, so a widget
+        // that is only laid out (rect set, never drawn) is invisible to it.
+        let _ = draw.widget_button(
+            title_rect,
+            &Text::literal("Smithing Trim Viewer"),
+            true,
+            false,
+        );
+        y += TITLE_HEIGHT + 6.0;
+
         let arrow_total = 2.0 * BUTTON_WIDTH + BUTTON_GAP;
         let arrow_start = frame[0] + (frame[2] - arrow_total) / 2.0;
+        let prev_rect = [arrow_start, y, BUTTON_WIDTH, BUTTON_HEIGHT];
+        let next_rect = [
+            arrow_start + BUTTON_WIDTH + BUTTON_GAP,
+            y,
+            BUTTON_WIDTH,
+            BUTTON_HEIGHT,
+        ];
         if let Some(button) = widgets.button_mut(*prev) {
-            button.rect = [arrow_start, button_y, BUTTON_WIDTH, BUTTON_HEIGHT];
+            button.rect = prev_rect;
         }
         if let Some(button) = widgets.button_mut(*next) {
-            button.rect = [
-                arrow_start + BUTTON_WIDTH + BUTTON_GAP,
-                button_y,
-                BUTTON_WIDTH,
-                BUTTON_HEIGHT,
-            ];
+            button.rect = next_rect;
         }
-        let wide = [
-            frame[0] + PANEL_PAD,
-            button_y + BUTTON_HEIGHT + BUTTON_GAP,
-            frame[2] - PANEL_PAD * 2.0,
-            BUTTON_HEIGHT,
-        ];
+        let mouse = event.screen.mouse;
+        let over = |rect: [f32; 4]| {
+            mouse[0] >= rect[0]
+                && mouse[0] < rect[0] + rect[2]
+                && mouse[1] >= rect[1]
+                && mouse[1] < rect[1] + rect[3]
+        };
+        let focused = widgets.focused();
+        let _ = draw.widget_button(
+            prev_rect,
+            &Text::literal("< Previous"),
+            true,
+            focused == Some(*prev) || over(prev_rect),
+        );
+        let _ = draw.widget_button(
+            next_rect,
+            &Text::literal("Next >"),
+            true,
+            focused == Some(*next) || over(next_rect),
+        );
+        y += BUTTON_HEIGHT + 6.0;
+
+        let detail_rect = [inner_x, y, inner_w, detail_lines.len() as f32 * LINE_HEIGHT];
         if let Some(button) = widgets.button_mut(*detail_id) {
-            button.rect = wide;
+            button.rect = detail_rect;
             button.label = Text::literal(pane.clone());
         }
-        let status_rect = [
-            wide[0],
-            wide[1] + BUTTON_HEIGHT + BUTTON_GAP,
-            wide[2],
-            BUTTON_HEIGHT,
-        ];
+        // Register the widget for `ctl ui`, then paint the paragraph over
+        // its scrolling label: the wrapped lines below are the drawn form.
+        let _ = draw.widget_button(detail_rect, &Text::literal(pane.clone()), true, false);
+        draw.fill(detail_rect, PANEL_COLOUR);
+        for (index, line) in detail_lines.iter().enumerate() {
+            draw.text(
+                line,
+                [inner_x, y + index as f32 * LINE_HEIGHT],
+                LABEL_COLOUR,
+                false,
+            );
+        }
+        y += detail_lines.len() as f32 * LINE_HEIGHT + 4.0;
+
+        let status_rect = [inner_x, y, inner_w, status_lines.len() as f32 * LINE_HEIGHT];
         if let Some(button) = widgets.button_mut(*status_id) {
             button.rect = status_rect;
             button.label = Text::literal(status.clone());
         }
-        if let Some(button) = widgets.button_mut(*title) {
-            button.rect = [
-                frame[0] + PANEL_PAD,
-                frame[1] + PANEL_PAD,
-                frame[2] - PANEL_PAD * 2.0,
-                TITLE_HEIGHT,
-            ];
-        }
-        if widgets.draw(draw, host, event.screen.mouse).is_err() {
-            return;
-        }
-
-        let first_row = status_rect[1] + BUTTON_HEIGHT + PANEL_PAD;
-        if !has_any {
+        let _ = draw.widget_button(status_rect, &Text::literal(status.clone()), true, false);
+        draw.fill(status_rect, PANEL_COLOUR);
+        for (index, line) in status_lines.iter().enumerate() {
             draw.text(
-                "No smithing trim recipes are loaded",
-                [first_row, frame[1] + PANEL_PAD],
+                line,
+                [inner_x, y + index as f32 * LINE_HEIGHT],
                 MUTED_COLOUR,
                 false,
             );
         }
-        for (index, row) in rows.iter().enumerate() {
+        y += status_lines.len() as f32 * LINE_HEIGHT + 6.0;
+
+        if !has_any {
+            let line = runtime::clip_label("No smithing trim recipes are loaded", inner_w, |s| {
+                draw.text_width(s)
+            });
+            draw.text(&line, [inner_x, y], MUTED_COLOUR, false);
+        }
+        for (offset, row) in rows.iter().enumerate() {
+            let index = row_start + offset;
+            let line = runtime::clip_label(row, inner_w, |s| draw.text_width(s));
             draw.text(
-                row,
-                [frame[0] + PANEL_PAD, first_row + index as f32 * ROW_HEIGHT],
-                if selected.as_ref().is_some_and(|e| row.contains(&e.template)) {
+                &line,
+                [inner_x, y + offset as f32 * ROW_HEIGHT],
+                if index == selected_index {
                     ACTIVE_COLOUR
                 } else {
                     LABEL_COLOUR
@@ -518,22 +605,21 @@ impl Hooks for Mod {
             );
         }
         if let Some(entry) = selected.as_ref() {
-            let icon_y = first_row + rows_shown as f32 * ROW_HEIGHT + PANEL_PAD;
-            for (index, id) in [&entry.template, &entry.base, &entry.material, &entry.result]
-                .into_iter()
-                .enumerate()
-            {
-                if let Some(key) = Identifier::parse(id)
-                    .ok()
-                    .and_then(|identifier| host.item_key(&identifier))
+            let icon_y = y + rows.len() as f32 * ROW_HEIGHT + 4.0;
+            if icon_y + 24.0 <= rows_bottom {
+                for (index, id) in [&entry.template, &entry.base, &entry.material, &entry.result]
+                    .into_iter()
+                    .enumerate()
                 {
-                    draw.item(
-                        key,
-                        [frame[0] + PANEL_PAD + index as f32 * 30.0, icon_y],
-                        24.0,
-                    );
+                    if let Some(key) = Identifier::parse(id)
+                        .ok()
+                        .and_then(|identifier| host.item_key(&identifier))
+                    {
+                        draw.item(key, [inner_x + index as f32 * 30.0, icon_y], 24.0);
+                    }
                 }
             }
         }
+        let _ = draw.pop_clip();
     }
 }

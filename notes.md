@@ -19,7 +19,7 @@ HTTP 404 during this wave, so no registry/PR API calls were made: the package is
 `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, game 26.3, `api = "0.2"`, R9: SDK
 path dependency only, no `[workspace]`, no packed `Cargo.lock`.
 
-Skills: superpowers/using-superpowers,brainstorming,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
 
 ## 1. The artefact's family inventory (jar, not name)
 
@@ -318,7 +318,9 @@ exit 0. `fits --build 11cd443`: `11cd443  made for`, exit 0.
 label buttons overflow the 380 px panel and bleed past its right edge onto the world. The parsed readback is
 unaffected (`ctl ui` carries the full label), so this is a *layout* bug, not a data bug: labels are longer
 than the panel is wide and are not clipped or scrolled. Recorded honestly rather than papered over; the
-§5 preview row keeps its "texture sprite not carried" deviation.
+§5 preview row keeps its "texture sprite not carried" deviation. **Closed in 0.1.4 (§14):** wrapped/clipped
+drawing inside a scissored, opaque panel; the parsed band assertion on the 0.1.4 frame reads
+`RIGHT_TEXT=0 LEFT_TEXT=0` where the same definition counted 54/204 on the 0.1.3 frame.
 
 **Verification lines.** `check-e2e-logs.py smithingtemplateviewer --strict` → `logs=6 ok=6 missing-exit=0
 bad-exit=0`; `check-skills.py --notes ports/smithingtemplateviewer --strict` → `SKILLS GATE: PASS`.
@@ -417,18 +419,81 @@ game data (`recipes_of_type("minecraft:smithing")`); delete the embedded
 `decal=unknown` (no registry-value read at this pin); add `VALIDATION.md`; no packed
 `Cargo.lock`.
 
-## 13. Next slice
+## 14. Slice 0.1.4 — panel layout: wrap/clip + scroll offset (2026-12-11, pin `11cd443`)
 
-**Family:** the viewer's panel layout — clip and wrap the row/status/detail labels to the 380 px panel (and
-add a scroll offset for rows past the visible area), so nothing is drawn outside the frame.
+**Measured first** (`layout-measure.log` in evidence, from the 0.1.3 frame and the code): GUI
+427×240, screenshot 1280×720 (scale 3). The panel claim checks out — 380 px wide centred at
+GUI x=23..403 (PNG 69..1208) — but the 0.1.3 panel was 236 px tall from y=28, so its bottom (264)
+and the item icons below the rows were off-screen. White-text row groups right of the panel sit
+exactly at the six `draw.text` row lines (GUI y 148/170/192/214/236): the rows bleed right. The
+left-edge fragments are wrapped chat-HUD lines (status/`list` output) showing bright left of the
+panel and faint through its alpha-`F0` fill — HUD text, not panel drawing; the pin scissored the
+wide buttons' labels to their rects already (`scrolling_text_around_at`'s `clip_since`). Pin
+primitives measured: `DrawContext::text_width` and `push_clip`/`pop_clip` scissor
+(`host/draw.rs:107,205,211` at the pin).
 
-**Exact gap line:** §11 "In that same frame the row text and the two wide label buttons overflow the 380 px
-panel and bleed past its right edge onto the world."
+**Rules stated before coding (pure `runtime`, TDD red first — 5 new tests failed against stubs,
+13 passed, exit 101, `layout-test-red.log`).**
+- *Wrap:* detail/status labels word-wrap by measured width to the 360 px inner width (380 − 2×10);
+  a token wider than that hard-breaks at measured prefixes.
+- *Clip:* rows are single lines clipped to the longest prefix fitting 360 px; and the whole frame
+  is scissored — `push_clip(frame)` after the panel fill, `pop_clip()` at the end — so nothing
+  drawn in the hook call lands outside the frame. The panel fill is now opaque (`FF121418`).
+- *Scroll:* `scroll_offset(selected, total, visible) = min(selected − (visible−1), total − visible)`
+  (0 when everything fits), so the selected row is always in the window and both ends clamp.
 
-**Why it fits the tier:** still `client-ui`/`client` — pure `ScreenRenderPost` drawing plus a pure
-`runtime` wrap/offset rule that unit-tests without the game; no world state, no new API surface.
+**Glue.** `screen_render_post` lays out a 380×(h−16) panel at y=8: title strip, the two arrow
+buttons, the wrapped detail paragraph (5 lines for row 18), the wrapped status paragraph (4),
+then the scrolled row window — 2 rows fit at 240 GUI px, so `select 18` shows rows 17/18 with 18
+green. Item icons draw only when leftover space allows (never at 240 px, as in 0.1.3 where they
+were off-screen). One measured pin fact shaped the code: `ctl ui` lists only widgets the last
+frame *drew* (`ui_nodes` reads last-frame narratable registrations), so title/detail/status are
+painted through `draw.widget_button` like the arrows, and the detail/status sprites are then
+painted over with the panel fill and replaced by the wrapped lines — the widgets keep their full
+labels and paragraph-sized rects for `ctl ui`, and no scrolling label is ever visible. No probe
+or debug drawing is in the shipped source (temporary PNG crops used for measurement stayed in
+`/tmp`; the band parser lives in `tools/e2e.sh`, the harness, not the package).
 
-**In-game assertion (concrete):** on the 427×240 offscreen GUI with `select 18`, take `ctl screenshot` and
-assert no non-panel pixel colour appears in a 2 px band immediately right of the panel's right edge
-(parsed from the decoded PNG), while `ctl ui` still reports the full untruncated label; a `SELFTEST=1` leg
-that asserts the band *is* occupied (today's behaviour) must end `EXIT:1`.
+**TDD/gates.** Green: **18 passed** (was 13), clippy `-D warnings` exit 0, `cargo fmt --check`
+exit 0 — all cargo through `build-slot.sh`, forwarded, `BUILD_LOCAL` unset, no scoped local step.
+Package `smithingtemplateviewer.hmod` **0.1.4, 22,474 B**, SHA-256
+`49f7957f9652e0a8fdedbd1e6ed11ac019860ada4c2f21d81a8d8ba12f2fc99c`, 10 entries, built twice
+`cmp`-identical with `rm -f Cargo.lock` first (no packed lock); `check` and `fits --build
+11cd443…` exit 0; `verify-sdk-package.py` 1/1.
+
+**In game** (launcher-built, `Compiling smithingtemplateviewer (1 of 1)`, `--offscreen`):
+default leg **PASS + EXIT:0** — `recipes=18` from the loaded catalogue, detail
+`…name=Wild decal=unknown` in `ctl ui` (full label), next/Previous, `list`, `select 18`, Escape.
+Band assertion (edges asserted: **both**): 2 px bands at GUI x=[403,405) and [21,23), over
+GUI y=[33,232), counting text-coloured pixels (near-white/muted min≥165 spread≤32, or active
+green) in the stdlib-decoded PNG — **`RIGHT_TEXT=0 LEFT_TEXT=0`**; the same definition on the
+0.1.3 frame counted 54 right / 204 left. The left band needs the chat HUD gone, not panel fixes:
+F1 did not hide chat with the mod screen open (measured), so the harness waits 240 ticks for the
+vanilla chat fade before the screenshot. `SELFTEST=1` asserts the right band *is* occupied and
+ends **FAIL + EXIT:1**. The screenshot opened with `read` agrees with the parse: opaque panel,
+title strip, arrows, 5-line detail ending `name=Wild decal=unknown`, 4-line status, rows 17/18
+and green 18/18 clipped inside the panel; the tutorial overlay at the top-right is HUD drawn over
+the panel corner (above the asserted y-range), not panel bleed. Gates:
+`check-e2e-logs.py smithingtemplateviewer --strict` → `logs=10 ok=10`, exit 0;
+`check-slice.py smithingtemplateviewer --strict` → exit 0 (slice report).
+
+Changelog 0.1.4: panel layout — wrap detail/status labels to the 360 px inner width, clip rows
+to measured prefixes, scroll the row window to keep the selection visible, scissor the whole
+frame, opaque panel; catalogue behaviour unchanged (`recipes=18`, `decal=unknown`).
+
+## 15. Next slice
+
+**Family:** the item-preview icons — draw the selected entry's template/base/material/result
+icons inside the frame at the 240 px GUI height (a compact strip, 16 px icons), where today they
+are skipped for lack of leftover space and were off-screen in 0.1.3.
+
+**Exact gap line:** §14 "Item icons draw only when leftover space allows (never at 240 px, as in
+0.1.3 where they were off-screen)."
+
+**Why it fits the tier:** still `client-ui`/`client` — pure `ScreenRenderPost` drawing inside the
+existing scissored panel; no new API surface, no catalogue change.
+
+**In-game assertion (concrete):** with `select 1` (bolt), the parsed screenshot shows the bolt
+template icon's pixels in a strip inside the panel (counted in the icon band, >0) while both
+outside-panel bands stay 0 and `ctl ui` is unchanged; a `SELFTEST=1` leg asserting the icon band
+is empty must end `EXIT:1`.
