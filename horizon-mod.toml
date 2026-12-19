@@ -1,6 +1,6 @@
 id = "smithingtemplateviewer"
 name = "Smithing Template Viewer"
-version = "0.1.7"
+version = "0.1.8"
 description = """View how smithing templates look on armour: the mod's Smithing Trim Viewer category, rebuilt as a mod-owned screen that lists each vanilla smithing trim recipe's template, material, base armour and trimmed result, with a detail pane that names the trim pattern and previews base -> result from its loaded pattern data (inline definitions and registry-resolved references)."""
 authors = ["Buuz135 (original mod), AdLf0208 (Rust port)"]
 api = "0.2"
@@ -9,5 +9,5 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
